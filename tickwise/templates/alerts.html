@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<h1>Slack alerts</h1>
+<div class="card"><p>In Slack, create an <b>incoming webhook</b> for the channel you want (Slack: Apps → Incoming WebHooks, or your own Slack app → Incoming Webhooks) and paste its URL here.
+Tickwise posts a test message first and saves the URL encrypted only if Slack accepts it.</p>
+<form method="post" action="/app/alerts"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Webhook URL</label><input name="webhook_url" autocomplete="off" spellcheck="false" placeholder="https://hooks.slack.com/services/…" required>
+<p><button>Test and save</button></p></form></div>
+{% if slack and slack.webhook_url_sealed %}<div class="card"><h2>Current</h2><p>Alerts go to {{ slack.channel_name }}.</p>
+<form method="post" action="/app/alerts"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="1"><button class="secondary">Remove</button></form></div>{% endif %}
+{% endblock %}

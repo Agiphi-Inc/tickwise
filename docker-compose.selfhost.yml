@@ -1,0 +1,21 @@
+# Self-hosted Tickwise: one owner, their own Kalshi key, on their own machine.
+#   python3 scripts/new_secrets.py --selfhost >> data/.env && chmod 600 data/.env
+#   docker compose -f docker-compose.selfhost.yml up -d --build
+# TICKWISE_MODE=selfhost comes from data/.env (written by --selfhost).
+# The dashboard listens on this machine only: http://127.0.0.1:8000 (see docs/SELF_HOST.md
+# for reaching it from elsewhere safely). Settings live in ./data/.env.
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    volumes: ["./data:/data"]
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5)"]
+      interval: 30s
+      retries: 3
+  engine:
+    build: .
+    restart: unless-stopped
+    volumes: ["./data:/data"]
+    command: ["python", "-m", "tickwise.engine"]

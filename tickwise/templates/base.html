@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Tickwise{% endblock %}</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#f8fafc;--card:#fff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#0284c7;--good:#059669;--bad:#e11d48;--warn:#b45309}
+@media (prefers-color-scheme:dark){:root{--bg:#060a14;--card:#0f1a2e;--ink:#f1f5f9;--muted:#94a3b8;--line:#1e2b42;--accent:#38bdf8;--good:#34d399;--bad:#fb7185;--warn:#fbbf24}button:not(.secondary),.btn{color:#0b1220}}
+*{box-sizing:border-box}a{color:var(--accent)}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--card)}
+header a{color:var(--ink);text-decoration:none;font-weight:700}main{max-width:980px;margin:0 auto;padding:20px 16px 60px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:0 0 16px}
+h1{font-size:22px;margin:4px 0 14px}h2{font-size:17px;margin:0 0 10px}.muted{color:var(--muted)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;border:1px solid var(--line)}
+.live{color:var(--bad);border-color:var(--bad)}.paper{color:var(--accent);border-color:var(--accent)}.on{color:var(--good);border-color:var(--good)}
+.pos{color:var(--good)}.neg{color:var(--bad)}.msg{background:var(--card);border-left:4px solid var(--accent);padding:10px 14px;margin:0 0 16px;border-radius:6px}
+form.inline{display:inline}button,.btn{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:7px 13px;font:inherit;cursor:pointer;text-decoration:none;display:inline-block}
+button.secondary{background:transparent;color:var(--ink);border:1px solid var(--line)}button.danger{background:var(--bad)}
+input,select,textarea{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+label{display:block;font-size:13px;color:var(--muted);margin:8px 0 3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 16px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.banner{background:var(--bad);color:#fff;padding:8px 16px;text-align:center;font-weight:600}
+@media (max-width:600px){table{font-size:13px}th:nth-child(n+5),td:nth-child(n+5){display:none}}
+</style>
+</head>
+<body>
+{% if hosted %}<div class="banner" style="background:var(--warn)">Paper trading only. This hosted Tickwise never holds a Kalshi key; real money needs a self-hosted copy.</div>
+{% elif not live_enabled %}<div class="banner" style="background:var(--warn)">Paper trading only: real-money trading is off in this installation's settings.</div>{% endif %}
+<header><a href="/app" style="display:flex;align-items:center;gap:9px"><img src="/static/mark.svg" alt="" width="26" height="26">Tickwise <span class="muted" style="font:500 11px ui-monospace,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase">by Agiphi</span></a>
+{% if csrf %}<span class="row"><a href="/app/activity" class="muted" style="font-weight:400">Activity</a>
+<form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Sign out</button></form></span>{% endif %}
+</header>
+<main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block body %}{% endblock %}</main>
+</body></html>

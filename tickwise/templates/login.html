@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:420px;margin:40px auto"><h1>Tickwise</h1>
+<p class="muted">Self-hosted. Sign in with the owner password you set in <code>data/.env</code>.</p>
+<form method="post" action="/login"><label>Password</label><input type="password" name="password" autocomplete="current-password" required autofocus>
+<p><button>Sign in</button></p></form></div>
+{% endblock %}

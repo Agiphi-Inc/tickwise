@@ -1,0 +1,26 @@
+{% extends "base.html" %}{% block body %}
+<h1>{{ bot.name }} <span class="pill {{ 'live' if bot.mode == 'live' else 'paper' }}">{{ 'REAL MONEY' if bot.mode == 'live' else 'paper' }}</span></h1>
+<div class="grid">
+<div class="card"><h2>State</h2><p>{{ bot.series_ticker }} · {{ 'running' if bot.enabled else 'stopped' }}<br><span class="muted">{{ bot.status_text or '—' }}</span></p>
+<form method="post" action="/app/bots/{{ bot.id }}/enable"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ '0' if bot.enabled else '1' }}"><button class="{{ 'secondary' if bot.enabled else '' }}">{{ 'Stop' if bot.enabled else 'Start' }}</button></form></div>
+<div class="card"><h2>Results</h2><p>24 h: <b class="{{ 'pos' if pnl_24h > 0 else 'neg' if pnl_24h < 0 else '' }}">{{ '%+.2f'|format(pnl_24h) }}</b> · all time: <b class="{{ 'pos' if pnl_all > 0 else 'neg' if pnl_all < 0 else '' }}">{{ '%+.2f'|format(pnl_all) }}</b> USD
+{% if bot.mode == 'paper' %}<br><span class="muted">Paper balance ${{ '%.2f'|format(bot.paper_balance_dollars) }}</span>{% endif %}</p></div>
+<div class="card"><h2>Mode</h2>
+{% if bot.mode == 'paper' %}
+{% if not keys_allowed %}<p class="muted">Paper only here. To trade this rule with real money, self-host Tickwise and copy the rule across.</p>
+{% elif has_key %}<form method="post" action="/app/bots/{{ bot.id }}/mode"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="live">
+<label>Type REAL MONEY to trade this bot with your Kalshi account</label><input name="confirm" autocomplete="off"><p><button class="danger">Switch to live</button></p></form>
+{% else %}<p class="muted">Connect a Kalshi key to enable live mode.</p>{% endif %}
+{% else %}<form method="post" action="/app/bots/{{ bot.id }}/mode"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="paper"><button class="secondary">Switch back to paper</button></form>{% endif %}
+{% if not bot.shadow_of %}<form method="post" action="/app/bots/{{ bot.id }}/shadow" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Start a paper shadow</button></form>{% endif %}
+{% for sh in shadows %}<p class="muted">Shadow: <a href="/app/bots/{{ sh.id }}">{{ sh.name }}</a></p>{% endfor %}</div>
+</div>
+<div class="card"><h2>Rule</h2><form method="post" action="/app/bots/{{ bot.id }}/edit"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name</label><input name="name" value="{{ bot.name }}" maxlength="60">{% include "_rule_fields.html" %}<p><button>Save rule</button></p></form></div>
+<div class="card"><h2>Open positions</h2>{% if open %}<table><tr><th>Market</th><th>Side</th><th>Contracts</th><th>Entry</th></tr>{% for p in open %}<tr><td>{{ p.market_ticker }}</td><td>{{ p.side|upper }}</td><td>{{ '%g'|format(p.contracts) }}</td><td>${{ '%.2f'|format(p.entry_price) }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">None.</p>{% endif %}</div>
+<div class="card"><h2>Closed positions</h2>{% if positions %}<table><tr><th>Market</th><th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>P&amp;L</th></tr>
+{% for p in positions %}<tr><td>{{ p.market_ticker }}</td><td>{{ p.side|upper }}</td><td>${{ '%.2f'|format(p.entry_price) }}</td><td>${{ '%.2f'|format(p.exit_price or 0) }}</td><td>{{ p.exit_reason }}</td><td class="{{ 'pos' if p.pnl_dollars > 0 else 'neg' }}">{{ '%+.2f'|format(p.pnl_dollars) }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">None yet.</p>{% endif %}</div>
+<div class="card"><h2>Recent orders</h2>{% if orders %}<table><tr><th>Market</th><th>Action</th><th>Price</th><th>Contracts</th><th>Status</th><th>Note</th></tr>
+{% for o in orders %}<tr><td>{{ o.market_ticker }}</td><td>{{ o.action }} {{ o.side|upper }}</td><td>${{ '%.2f'|format(o.price) }}</td><td>{{ '%g'|format(o.contracts) }}</td><td>{{ o.status }}</td><td class="muted">{{ o.note or '' }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">None yet.</p>{% endif %}</div>
+<form method="post" action="/app/bots/{{ bot.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Delete bot</button></form>
+{% endblock %}

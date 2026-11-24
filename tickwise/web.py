@@ -1,0 +1,416 @@
+"""Web app: landing page, Slack app endpoints and the tenant dashboard.
+
+Hosted mode: tenants arrive through the Slack app and sign in with single-use links;
+paper only, no Kalshi key pages. Self-host mode: one owner signs in with a password,
+alerts go to a pasted Slack webhook, and the Kalshi key pages exist.
+
+    uvicorn tickwise.web:app --host 0.0.0.0 --port 8000
+"""
+import re
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+import httpx
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
+
+from . import __version__
+from .alerts import build as build_alert
+from .auth import PasswordGate, Signer, verify_password
+from .config import config_errors, load_settings
+from .crypto import SecretBox, mask
+from .db import Database
+from .health import snapshot
+from .kalshi import KalshiError, KeyedClient, load_private_key
+from .rules import PriceBandRule, parse_rule
+
+SESSION_COOKIE = "tw_session"
+DAY = 86400.0
+OWNER = "owner"
+WEBHOOK_RE = re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+")
+
+
+def create_app(settings=None, http=None, mailer=None) -> FastAPI:
+    settings = settings or load_settings()
+    errors = config_errors(settings)
+    if errors:
+        raise SystemExit("Tickwise will not start: " + "; ".join(errors))
+    db = Database(settings.database_path)
+    if settings.hosted:
+        db.purge_all_kalshi_credentials()
+    else:
+        db.ensure_local_tenant()
+    box = SecretBox(settings.master_key)
+    signer = Signer(settings.session_secret)
+    gate = PasswordGate()
+    http = http or httpx.Client(timeout=15)
+    template_dirs = [str(Path(__file__).parent / "templates")]
+    hosted_pkg = None
+    if settings.hosted:
+        try:
+            from . import hosted as hosted_pkg
+        except ImportError:
+            raise SystemExit("Tickwise will not start: TICKWISE_MODE=hosted needs the hosted package, which is not part "
+                             "of this edition. Use TICKWISE_MODE=selfhost.")
+        template_dirs.append(str(Path(hosted_pkg.__file__).parent / "templates"))
+    templates = Jinja2Templates(directory=template_dirs)
+    templates.env.filters["utc"] = lambda ts: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(ts or 0)))
+    secure_cookie = settings.public_url.startswith("https://")
+    app = FastAPI(title="Tickwise", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.db, app.state.box, app.state.signer, app.state.settings = db, box, signer, settings
+    static_dir = Path(__file__).parent / "static"
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    # ---- helpers -------------------------------------------------------------------
+    def session(request):
+        data = signer.read_session(request.cookies.get(SESSION_COOKIE))
+        if not data or not db.tenant(data["t"]):
+            return None
+        return data
+
+    def require(request):
+        data = session(request)
+        if not data:
+            raise HTTPException(status_code=303, headers={"Location": "/"})
+        return data
+
+    def actor(s):
+        u = str(s["u"])
+        return OWNER if u == OWNER else u if u.startswith("email:") else "slack:" + u
+
+    def hosted_only():
+        if not settings.hosted:
+            raise HTTPException(404, "Not found.")
+
+    def selfhost_only():
+        if not settings.selfhost:
+            raise HTTPException(404, "Not found.")
+
+    def check_csrf(request, token):
+        if not signer.csrf_ok(request.cookies.get(SESSION_COOKIE), token):
+            raise HTTPException(status_code=403, detail="This form expired. Reload the page and try again.")
+
+    def render(request, name, **context):
+        cookie = request.cookies.get(SESSION_COOKIE)
+        context.update(request=request, csrf=signer.csrf_token(cookie) if cookie else "",
+                       live_enabled=settings.live_trading_enabled and settings.keys_allowed, version=__version__,
+                       hosted=settings.hosted, selfhost=settings.selfhost, keys_allowed=settings.keys_allowed,
+                       public_url=settings.public_url.rstrip("/"), slack_ready=bool(settings.slack_client_id),
+                       email_ready=settings.email_signin)
+        return templates.TemplateResponse(request, name, context)
+
+    def back(path, message=None):
+        return RedirectResponse(path + (("?" + urlencode({"msg": message})) if message else ""), status_code=303)
+
+    @app.exception_handler(PermissionError)
+    async def not_this_tenants(request: Request, exc: PermissionError):
+        # Another tenant's object, or one that does not exist: the same answer for both.
+        return HTMLResponse("Not found.", status_code=404)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://platform.slack-edge.com"
+        if secure_cookie:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        return response
+
+    hooks = {}
+    if hosted_pkg is not None:
+        from types import SimpleNamespace
+        hosted_pkg.register(app, SimpleNamespace(
+            settings=settings, db=db, box=box, signer=signer, http=http, mailer=mailer, templates=templates,
+            render=render, back=back, session=session, hosted_only=hosted_only, secure_cookie=secure_cookie,
+            hooks=hooks, SESSION_COOKIE=SESSION_COOKIE, DAY=DAY))
+
+    # ---- public pages -----------------------------------------------------------
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True, "version": __version__}
+
+    @app.get("/", response_class=HTMLResponse)
+    def landing(request: Request):
+        if session(request):
+            return back("/app")
+        if settings.selfhost or "landing" not in hooks:
+            return render(request, "login.html", msg=request.query_params.get("msg", ""))
+        return hooks["landing"](request)
+
+    # ---- status (no tenant data) ---------------------------------------------------------
+    @app.get("/status.json", include_in_schema=False)
+    def status_json():
+        data = snapshot(settings, db)
+        data["version"] = __version__
+        return JSONResponse(data, status_code=200 if data["status"] != "down" else 503,
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return FileResponse(static_dir / "favicon.svg", media_type="image/svg+xml")
+
+    @app.get("/robots.txt", include_in_schema=False)
+    def robots():
+        if "robots" in hooks:
+            return hooks["robots"]()
+        return PlainTextResponse("User-agent: *\nDisallow: /\n")
+
+    # ---- sign-in -------------------------------------------------------------------
+    if not settings.hosted:
+        @app.get("/login")
+        def login_selfhost():
+            return back("/")
+
+    @app.post("/login")
+    def password_login(request: Request, password: str = Form("")):
+        selfhost_only()
+        address = request.client.host if request.client else "unknown"
+        wait = gate.wait_seconds(address)
+        if wait:
+            return back("/", f"Too many wrong passwords. Try again in {wait} seconds.")
+        if not verify_password(password, settings.admin_password_hash):
+            gate.failed(address)
+            db.audit(db.LOCAL_TENANT, address, "sign_in_failed")
+            return back("/", "Wrong password.")
+        gate.succeeded(address)
+        response = back("/app")
+        response.set_cookie(SESSION_COOKIE, signer.session_cookie(db.LOCAL_TENANT, OWNER), max_age=12 * 3600,
+                            httponly=True, secure=secure_cookie, samesite="lax")
+        db.audit(db.LOCAL_TENANT, OWNER, "signed_in")
+        return response
+
+    @app.post("/logout")
+    def logout(request: Request, csrf: str = Form("")):
+        check_csrf(request, csrf)
+        response = back("/")
+        response.delete_cookie(SESSION_COOKIE)
+        return response
+
+    # ---- dashboard ------------------------------------------------------------------
+    @app.get("/app", response_class=HTMLResponse)
+    def overview(request: Request, msg: str = ""):
+        s = require(request)
+        tenant = db.tenant(s["t"])
+        creds = db.kalshi_credentials(tenant["id"])
+        bots = db.bots(tenant["id"])
+        since = time.time() - DAY
+        for b in bots:
+            b["pnl_24h"] = db.realized_pnl(tenant["id"], since, bot_id=b["id"])
+            b["open"] = len(db.open_positions(tenant["id"], b["id"]))
+        return render(request, "overview.html", tenant=tenant, creds=creds, slack=db.slack_install(tenant["id"]),
+                      email_account=str(s["u"]).startswith("email:") and not tenant.get("slack_team_id"),
+                      bots=bots, msg=msg, pnl_live=db.realized_pnl(tenant["id"], since, mode="live"),
+                      pnl_paper=db.realized_pnl(tenant["id"], since, mode="paper"))
+
+    @app.post("/app/emergency-stop")
+    def emergency_stop(request: Request, csrf: str = Form(""), on: str = Form("1")):
+        s = require(request)
+        check_csrf(request, csrf)
+        db.set_emergency_stop(s["t"], on == "1", actor(s))
+        return back("/app", "Emergency stop is ON." if on == "1" else "Emergency stop is off.")
+
+    @app.post("/app/account-limit")
+    def account_limit(request: Request, csrf: str = Form(""), dollars: float = Form(0)):
+        s = require(request)
+        check_csrf(request, csrf)
+        db.set_account_daily_loss(s["t"], dollars, actor(s))
+        return back("/app", "Account-wide daily loss limit saved.")
+
+    @app.get("/app/kalshi", response_class=HTMLResponse)
+    def kalshi_form(request: Request, msg: str = ""):
+        s = require(request)
+        if not settings.keys_allowed:
+            return render(request, "message.html", title="Real money is self-host only",
+                          body="This hosted Tickwise is for paper trading and never stores a Kalshi key. To trade "
+                               "real money, run Tickwise on your own machine with your own key (see docs/SELF_HOST.md "
+                               "in the Tickwise repository). Your bots' rules can be copied across.")
+        return render(request, "kalshi.html", creds=db.kalshi_credentials(s["t"]), msg=msg)
+
+    @app.post("/app/kalshi")
+    def kalshi_save(request: Request, csrf: str = Form(""), key_id: str = Form(""), private_key: str = Form("")):
+        s = require(request)
+        if not settings.keys_allowed:
+            raise HTTPException(404, "Not found.")
+        check_csrf(request, csrf)
+        key_id, private_key = key_id.strip(), private_key.strip()
+        if not key_id or not private_key:
+            return back("/app/kalshi", "Enter both the key ID and the private key.")
+        try:
+            load_private_key(private_key)
+            balance = KeyedClient(settings.kalshi_api_base, key_id, private_key).balance_dollars()
+        except ValueError as exc:
+            return back("/app/kalshi", str(exc))
+        except KalshiError as exc:
+            return back("/app/kalshi", f"Kalshi rejected this key ({exc.code}). Nothing was saved.")
+        except httpx.HTTPError:
+            return back("/app/kalshi", "Kalshi could not be reached. Nothing was saved; try again.")
+        db.save_kalshi_credentials(s["t"], box.seal(key_id), box.seal(private_key), mask(key_id), actor(s))
+        return back("/app", f"Kalshi key verified (account balance ${balance:,.2f}) and stored encrypted.")
+
+    @app.post("/app/kalshi/delete")
+    def kalshi_delete(request: Request, csrf: str = Form("")):
+        s = require(request)
+        if not settings.keys_allowed:
+            raise HTTPException(404, "Not found.")
+        check_csrf(request, csrf)
+        for bot in db.bots(s["t"]):
+            if bot["mode"] == "live":
+                db.set_bot_mode(s["t"], bot["id"], "paper", actor(s))
+        db.delete_kalshi_credentials(s["t"], actor(s))
+        return back("/app", "Kalshi key deleted. Live bots were switched to paper and stopped.")
+
+    @app.get("/app/alerts", response_class=HTMLResponse)
+    def alerts_form(request: Request, msg: str = ""):
+        s = require(request)
+        selfhost_only()
+        return render(request, "alerts.html", slack=db.slack_install(s["t"]), msg=msg)
+
+    @app.post("/app/alerts")
+    def alerts_save(request: Request, csrf: str = Form(""), webhook_url: str = Form(""), remove: str = Form("")):
+        s = require(request)
+        selfhost_only()
+        check_csrf(request, csrf)
+        if remove:
+            db.save_alert_webhook(s["t"], None, None, actor(s))
+            return back("/app", "Slack alerts removed.")
+        url = webhook_url.strip()
+        if not WEBHOOK_RE.fullmatch(url):
+            return back("/app/alerts", "That is not a Slack incoming-webhook URL (https://hooks.slack.com/services/T…/B…/…). Nothing was saved.")
+        try:
+            reply = http.post(url, json=build_alert("Alerts connected", "Tickwise will post bot alerts to this channel.", level="good"))
+            delivered = reply.status_code == 200 and reply.text.strip() == "ok"
+        except httpx.HTTPError:
+            delivered = False
+        if not delivered:
+            return back("/app/alerts", "Slack did not accept a test message on that webhook. Nothing was saved.")
+        db.save_alert_webhook(s["t"], box.seal(url), "your Slack webhook", actor(s))
+        return back("/app", "Slack alerts connected; a test message was posted.")
+
+    def rule_from_form(form) -> dict:
+        data = {}
+        for name, field in PriceBandRule.model_fields.items():
+            if name in form and form[name] != "":
+                data[name] = form[name]
+        data["rule_type"] = "price_band"
+        return parse_rule(data).model_dump()
+
+    @app.get("/app/bots/new", response_class=HTMLResponse)
+    def bot_new(request: Request, msg: str = ""):
+        require(request)
+        return render(request, "bot_form.html", bot=None, rule=PriceBandRule().model_dump(), msg=msg)
+
+    @app.post("/app/bots/new")
+    async def bot_create(request: Request):
+        s = require(request)
+        form = dict(await request.form())
+        check_csrf(request, form.get("csrf"))
+        name, series = str(form.get("name", "")).strip()[:60], str(form.get("series_ticker", "")).strip().upper()[:40]
+        if not name or not series.replace("-", "").replace("_", "").isalnum():
+            return back("/app/bots/new", "Enter a name and a Kalshi series ticker (for example KXETH15M).")
+        try:
+            rule = rule_from_form(form)
+        except (ValidationError, ValueError) as exc:
+            return back("/app/bots/new", f"Rule not saved: {exc}"[:300])
+        bot_id = db.create_bot(s["t"], name, series, rule, actor(s))
+        return back(f"/app/bots/{bot_id}", "Bot created in paper mode. Start it when ready.")
+
+    @app.get("/app/bots/{bot_id}", response_class=HTMLResponse)
+    def bot_detail(request: Request, bot_id: str, msg: str = ""):
+        s = require(request)
+        bot = db.bot(s["t"], bot_id)
+        if not bot:
+            raise HTTPException(404, "No such bot.")
+        since = time.time() - DAY
+        shadows = [b for b in db.bots(s["t"]) if b.get("shadow_of") == bot_id]
+        return render(request, "bot.html", bot=bot, rule=bot["rule"], msg=msg,
+                      positions=db.closed_positions(s["t"], bot_id, limit=50), open=db.open_positions(s["t"], bot_id),
+                      orders=db.orders(s["t"], bot_id, limit=30), pnl_24h=db.realized_pnl(s["t"], since, bot_id=bot_id),
+                      pnl_all=db.realized_pnl(s["t"], 0, bot_id=bot_id), shadows=shadows,
+                      has_key=bool((db.kalshi_credentials(s["t"]) or {}).get("verified_at")))
+
+    @app.post("/app/bots/{bot_id}/edit")
+    async def bot_edit(request: Request, bot_id: str):
+        s = require(request)
+        form = dict(await request.form())
+        check_csrf(request, form.get("csrf"))
+        bot = db.bot(s["t"], bot_id)
+        if not bot:
+            raise HTTPException(404, "No such bot.")
+        try:
+            rule = rule_from_form(form)
+        except (ValidationError, ValueError) as exc:
+            return back(f"/app/bots/{bot_id}", f"Rule not saved: {exc}"[:300])
+        db.update_bot_rule(s["t"], bot_id, str(form.get("name") or bot["name"])[:60], bot["series_ticker"], rule, actor(s))
+        return back(f"/app/bots/{bot_id}", "Rule saved. A running bot picks it up within a second.")
+
+    @app.post("/app/bots/{bot_id}/enable")
+    def bot_enable(request: Request, bot_id: str, csrf: str = Form(""), on: str = Form("1")):
+        s = require(request)
+        check_csrf(request, csrf)
+        db.set_bot_enabled(s["t"], bot_id, on == "1", actor(s))
+        return back(f"/app/bots/{bot_id}", "Bot started." if on == "1" else "Bot stopped. Open positions still settle.")
+
+    @app.post("/app/bots/{bot_id}/mode")
+    def bot_mode(request: Request, bot_id: str, csrf: str = Form(""), mode: str = Form("paper"), confirm: str = Form("")):
+        s = require(request)
+        check_csrf(request, csrf)
+        if mode == "live":
+            if not settings.keys_allowed:
+                return back(f"/app/bots/{bot_id}", "Real-money trading is only available in a self-hosted Tickwise.")
+            if confirm.strip() != "REAL MONEY":
+                return back(f"/app/bots/{bot_id}", "Type REAL MONEY to confirm live trading.")
+            if not (db.kalshi_credentials(s["t"]) or {}).get("verified_at"):
+                return back(f"/app/bots/{bot_id}", "Connect and verify a Kalshi key first.")
+        db.set_bot_mode(s["t"], bot_id, mode, actor(s))
+        note = "" if settings.live_trading_enabled or mode == "paper" else (
+            " Real-money trading is switched off in this installation's settings "
+            "(TICKWISE_LIVE_TRADING_ENABLED), so it will not trade yet.")
+        return back(f"/app/bots/{bot_id}", f"Bot switched to {mode} and stopped; start it again when ready.{note}")
+
+    @app.post("/app/bots/{bot_id}/shadow")
+    def bot_shadow(request: Request, bot_id: str, csrf: str = Form("")):
+        s = require(request)
+        check_csrf(request, csrf)
+        bot = db.bot(s["t"], bot_id)
+        if not bot:
+            raise HTTPException(404, "No such bot.")
+        shadow_id = db.create_bot(s["t"], f"{bot['name']} (shadow)", bot["series_ticker"], bot["rule"],
+                                  actor(s), shadow_of=bot_id)
+        db.set_bot_enabled(s["t"], shadow_id, True, actor(s))
+        return back(f"/app/bots/{shadow_id}", "Paper shadow created and started with the same rule.")
+
+    @app.post("/app/bots/{bot_id}/delete")
+    def bot_delete(request: Request, bot_id: str, csrf: str = Form("")):
+        s = require(request)
+        check_csrf(request, csrf)
+        try:
+            db.delete_bot(s["t"], bot_id, actor(s))
+        except ValueError as exc:
+            return back(f"/app/bots/{bot_id}", str(exc))
+        return back("/app", "Bot deleted.")
+
+    @app.get("/app/activity", response_class=HTMLResponse)
+    def activity(request: Request):
+        s = require(request)
+        return render(request, "activity.html", entries=db.audit_entries(s["t"], 100))
+
+    return app
+
+
+class _LazyApp:
+    """`uvicorn tickwise.web:app` builds the app on first request, after settings exist."""
+    _app = None
+
+    async def __call__(self, scope, receive, send):
+        if self._app is None:
+            self._app = create_app()
+        await self._app(scope, receive, send)
+
+
+app = _LazyApp()

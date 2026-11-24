@@ -1,0 +1,16 @@
+<div class="grid">
+<div><label>Side to buy</label><select name="side">{% for v, t in [('favourite','The favourite (higher-priced side)'),('underdog','The underdog (lower-priced side)'),('yes','Always YES'),('no','Always NO')] %}<option value="{{ v }}" {{ 'selected' if rule.side == v }}>{{ t }}</option>{% endfor %}</select></div>
+<div><label>Lowest ask to buy ($)</label><input type="number" step="0.01" min="0.01" max="0.99" name="min_price" value="{{ rule.min_price }}"></div>
+<div><label>Highest ask to buy ($)</label><input type="number" step="0.01" min="0.01" max="0.99" name="max_price" value="{{ rule.max_price }}"></div>
+<div><label>Seconds in the band before buying</label><input type="number" min="0" max="600" name="hold_seconds" value="{{ rule.hold_seconds }}"></div>
+<div><label>No entries in the first N seconds</label><input type="number" min="0" max="3600" name="start_shield_seconds" value="{{ rule.start_shield_seconds }}"></div>
+<div><label>No entries with N seconds or less left</label><input type="number" min="60" max="3600" name="end_shield_seconds" value="{{ rule.end_shield_seconds }}"></div>
+<div><label>Order type</label><select name="order_type"><option value="resting" {{ 'selected' if rule.order_type == 'resting' }}>Resting bid (maker)</option><option value="taker" {{ 'selected' if rule.order_type == 'taker' }}>Take the ask (taker fee)</option></select></div>
+<div><label>Seconds a resting bid waits</label><input type="number" min="5" max="300" name="rest_seconds" value="{{ rule.rest_seconds }}"></div>
+<div><label>Contracts per trade</label><input type="number" min="1" name="contracts" value="{{ rule.contracts }}"></div>
+<div><label>Widest spread allowed ($)</label><input type="number" step="0.01" min="0" max="0.25" name="max_spread" value="{{ rule.max_spread }}"></div>
+<div><label>Take profit above entry ($, 0 = off)</label><input type="number" step="0.01" min="0" max="0.99" name="take_profit" value="{{ rule.take_profit }}"></div>
+<div><label>Stop loss below entry ($, 0 = off)</label><input type="number" step="0.01" min="0" max="0.99" name="stop_loss" value="{{ rule.stop_loss }}"></div>
+<div><label>Sell with N seconds left (0 = hold)</label><input type="number" min="0" max="3600" name="exit_seconds_before_close" value="{{ rule.exit_seconds_before_close }}"></div>
+<div><label>This bot's daily loss limit ($, 0 = off)</label><input type="number" step="1" min="0" name="max_daily_loss_dollars" value="{{ rule.max_daily_loss_dollars }}"></div>
+</div>

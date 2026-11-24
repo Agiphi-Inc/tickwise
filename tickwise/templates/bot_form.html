@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<h1>New bot</h1>
+<div class="card"><form method="post" action="/app/bots/new"><input type="hidden" name="csrf" value="{{ csrf }}">
+<div class="grid"><div><label>Name</label><input name="name" maxlength="60" required></div>
+<div><label>Kalshi series ticker</label><input name="series_ticker" placeholder="KXETH15M" required></div></div>
+<h2 style="margin-top:16px">Rule: buy inside a price band</h2>
+<p class="muted">In each market of the series, when the chosen side's ask is inside the band (and has stayed there long enough), buy once. These defaults are neutral starting points, not advice.</p>
+{% include "_rule_fields.html" %}
+<p><button>Create in paper mode</button></p></form></div>
+{% endblock %}
