@@ -18,6 +18,23 @@ from .kalshi import KalshiError
 SELL_SLIPPAGE = 0.02
 
 
+class OrderOutcomeUnknown(Exception):
+    """A real order was sent and the exchange gave no clear answer. It may or may not exist."""
+
+
+def _count(row) -> float:
+    return float(row.get("count_fp") or row.get("count") or 0)
+
+
+def _fee(row) -> float:
+    return float(row.get("fee_cost") or row.get("fee_cost_dollars") or 0)
+
+
+def _side_price(row, side) -> float:
+    yes_price = float(row.get("yes_price_dollars") or 0)
+    return yes_price if side == "yes" else 1.0 - yes_price
+
+
 class PendingOrder:
     def __init__(self, order_id, market, side, price, contracts, taker, expires_at, exchange_order_id=None):
         self.order_id, self.market, self.side, self.price = order_id, market, side, price
@@ -69,6 +86,14 @@ class PaperBroker:
     def cancel(self, pending):
         self.db.update_order(self.tenant_id, pending.order_id, status="canceled", note="canceled by engine")
 
+    def recover(self) -> list:
+        """Paper orders are simulated in memory; ones left open by a restart are simply closed."""
+        markets = []
+        for order in self.db.unresolved_orders(self.tenant_id, self.bot["id"], self.mode):
+            self.db.update_order(self.tenant_id, order["id"], status="canceled", note="cancelled after a restart")
+            markets.append(order["market_ticker"])
+        return markets
+
     def sell(self, position, bid, reason):
         price = max(0.01, bid)
         fee = self._fee(price, position["contracts"], True)
@@ -116,6 +141,12 @@ class LiveBroker:
             reason = "post only would cross" if "post only" in str(exc.details or "") else f"{exc.code}: {exc.message}"
             self.db.update_order(self.tenant_id, order_id, status="rejected", note=reason[:200])
             return None
+        except Exception as exc:
+            # A timeout or dropped connection: Kalshi may have accepted the order. Never send a second one
+            # for this market; the engine stops entering it and tells the owner to look at Kalshi.
+            self.db.update_order(self.tenant_id, order_id, status="unknown",
+                                 note=f"no answer from Kalshi ({type(exc).__name__}); check your Kalshi orders")
+            raise OrderOutcomeUnknown(market["ticker"]) from exc
         pending = PendingOrder(order_id, market, side, price, contracts, taker, expires_at or self.clock(),
                                exchange_order_id=order.get("order_id"))
         self.db.update_order(self.tenant_id, order_id, status="resting", exchange_order_id=pending.exchange_order_id)
@@ -145,15 +176,50 @@ class LiveBroker:
         return ("filled", position_id)
 
     def _fill_price_and_fees(self, pending):
-        rows = self.client.fills(pending.exchange_order_id, pending.market["ticker"])
-        count = cost = fee = 0.0
-        for f in rows:
-            q = float(f.get("count_fp") or f.get("count") or 0)
-            yes_price = float(f.get("yes_price_dollars") or 0)
-            cost += q * (yes_price if pending.side == "yes" else 1.0 - yes_price)
-            count += q
-            fee += float(f.get("fee_cost_dollars") or 0)
-        return ((cost / count) if count else pending.price), fee
+        return self._paid(pending.exchange_order_id, pending.market["ticker"], pending.side, pending.price)
+
+    def _paid(self, exchange_order_id, ticker, side, fallback_price):
+        """(average price paid, fees) for an order, from Kalshi's own fills."""
+        rows = self.client.fills(exchange_order_id, ticker)
+        count = sum(_count(f) for f in rows)
+        cost = sum(_count(f) * _side_price(f, side) for f in rows)
+        return ((cost / count) if count else fallback_price), sum(_fee(f) for f in rows)
+
+    def recover(self) -> list:
+        """After a restart: settle the fate of buy orders the engine was still waiting on.
+
+        A resting order is cancelled; whatever filled becomes a position; an order with no
+        exchange id (Kalshi never answered) stays marked unknown. Returns the markets involved,
+        so the engine does not enter them again."""
+        orders = self.db.unresolved_orders(self.tenant_id, self.bot["id"], self.mode)
+        for order in orders:
+            self._resolve(order)
+        self._cash = (0.0, None)
+        return [order["market_ticker"] for order in orders]
+
+    def _resolve(self, order):
+        exchange_id = order.get("exchange_order_id")
+        if not exchange_id:
+            return self.db.update_order(self.tenant_id, order["id"], status="unknown",
+                                        note="sent before a restart with no answer from Kalshi; check your Kalshi orders")
+        filled = self._cancel_and_count(exchange_id, order["market_ticker"])
+        if filled <= 0:
+            return self.db.update_order(self.tenant_id, order["id"], status="canceled", note="cancelled after a restart")
+        price, fee = self._paid(exchange_id, order["market_ticker"], order["side"], order["price"])
+        self.db.update_order(self.tenant_id, order["id"], status="filled", filled=filled, note="found filled after a restart")
+        self.db.open_position(self.tenant_id, self.bot["id"], self.mode, order["market_ticker"], order["side"],
+                              filled, price, fee)
+
+    def _cancel_and_count(self, exchange_id, ticker) -> float:
+        """Cancel the order if it is still resting; return how many contracts it filled."""
+        found = self.client.get_order(exchange_id)
+        if str(found.get("status", "")).lower() in ("resting", "pending"):
+            try:
+                self.client.cancel_order(exchange_id, ticker)
+            except KalshiError:
+                pass
+            found = self.client.get_order(exchange_id)
+        return float(found.get("fill_count_fp") or found.get("fill_count") or 0)
 
     def cancel(self, pending):
         try:
@@ -170,18 +236,29 @@ class LiveBroker:
             ticker=position["market_ticker"], side=position["side"], action="sell", contracts=position["contracts"],
             price=price, client_order_id=order_id, time_in_force="immediate_or_cancel", reduce_only=True)
         filled = float(order.get("fill_count_fp") or order.get("fill_count") or 0)
-        if filled < position["contracts"]:
-            self.db.update_order(self.tenant_id, order_id, status="canceled", filled=filled, note="exit not fully filled; retrying")
+        if filled <= 0:
+            self.db.update_order(self.tenant_id, order_id, status="canceled", note="exit not filled; retrying")
             return None
         rows = self.client.fills(order.get("order_id"), position["market_ticker"])
-        proceeds = sum(float(f.get("count_fp") or 0) * (float(f.get("yes_price_dollars") or 0) if position["side"] == "yes"
-                       else 1.0 - float(f.get("yes_price_dollars") or 0)) for f in rows) or price * filled
-        fee = sum(float(f.get("fee_cost_dollars") or 0) for f in rows)
+        proceeds = sum(_count(f) * _side_price(f, position["side"]) for f in rows) or price * filled
+        fee = sum(_fee(f) for f in rows)
+        self._cash = (0.0, None)
+        if filled < position["contracts"]:
+            return self._part_exit(position, order_id, order.get("order_id"), filled, proceeds, fee, reason)
         pnl = proceeds - fee - position["entry_price"] * position["contracts"] - position["entry_fees"]
         self.db.update_order(self.tenant_id, order_id, status="filled", filled=filled, exchange_order_id=order.get("order_id"))
         self.db.close_position(self.tenant_id, position["id"], proceeds / filled, reason, pnl)
-        self._cash = (0.0, None)
         return pnl
+
+    def _part_exit(self, position, order_id, exchange_id, filled, proceeds, fee, reason):
+        """Part of the position is really gone: book that part and keep the rest open, so the
+        records match the account and the next try sells only what is left."""
+        share = filled / position["contracts"]
+        part = proceeds - fee - (position["entry_price"] * filled + position["entry_fees"] * share)
+        self.db.split_position(self.tenant_id, position["id"], filled, proceeds / filled, f"{reason} (part)", part)
+        self.db.update_order(self.tenant_id, order_id, status="filled", filled=filled, exchange_order_id=exchange_id,
+                             note="exit partly filled; the rest is still open")
+        return None
 
     def settle(self, position, result):
         payout = 1.0 if result == position["side"] else 0.0

@@ -58,7 +58,19 @@ class Settings:
     smtp_from: str = ""             # e.g. "Tickwise <signin@agiphi.com>"
     smtp_tls: str = "starttls"      # "starttls", "ssl" or "none"
     engine_workers: int = 1         # worker processes; tenants are split between them
+    demo_enabled: bool = False      # hosted: a public paper bot shown live on the home page
+    engine_isolation: str = "shared"   # "tenant": one process per workspace plus a market-data feed
+    engine_max_tenants: int = 24       # most workspace processes at once (memory bound)
     public_budget: float = 1.0      # share of Kalshi's per-IP public data limit this install may use
+    # Billing (hosted only). "off" during the beta: no plan limits, no payment pages.
+    # "test" uses Stripe test mode (staging). "live" also needs billing_terms_approved, set only
+    # once a lawyer has reviewed the terms (see config_errors).
+    billing_mode: str = "off"
+    billing_terms_approved: str = ""   # e.g. "2027-01-15 reviewed by <firm>"
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_price_pro: str = ""
+    stripe_price_team: str = ""
 
     @property
     def hosted(self) -> bool:
@@ -106,9 +118,29 @@ def load_settings(environ=None) -> Settings:
         smtp_tls=str(merged.get("TICKWISE_SMTP_TLS") or "starttls").strip().lower(),
         # Hosted: 2 workers by default so one stuck or crashed worker never stops every tenant.
         engine_workers=max(1, min(8, int(merged.get("TICKWISE_ENGINE_WORKERS") or (2 if mode == "hosted" else 1)))),
+        demo_enabled=mode == "hosted" and _flag(merged.get("TICKWISE_DEMO", "true")),
+        # Hosted: one engine process per workspace. Self-host has one workspace, so one process.
+        engine_isolation=str(merged.get("TICKWISE_ENGINE_ISOLATION") or ("tenant" if mode == "hosted" else "shared")).strip().lower(),
+        engine_max_tenants=max(1, min(200, int(merged.get("TICKWISE_ENGINE_MAX_TENANTS") or 24))),
         # A staging copy on the same server must leave Kalshi's per-IP budget to production.
         public_budget=max(0.05, min(1.0, float(merged.get("TICKWISE_PUBLIC_BUDGET") or 1.0))),
+        billing_mode=str(merged.get("TICKWISE_BILLING") or "off").strip().lower(),
+        billing_terms_approved=str(merged.get("TICKWISE_BILLING_TERMS_APPROVED") or "").strip(),
+        stripe_secret_key=merged.get("STRIPE_SECRET_KEY", ""),
+        stripe_webhook_secret=merged.get("STRIPE_WEBHOOK_SECRET", ""),
+        stripe_price_pro=merged.get("STRIPE_PRICE_PRO", ""),
+        stripe_price_team=merged.get("STRIPE_PRICE_TEAM", ""),
     )
+
+
+def loose_env_file(settings: Settings):
+    """The settings file's path if other users on the machine can read it, else None. It holds
+    the master key that decrypts the stored Kalshi key, so it should be readable by its owner only."""
+    path = settings.data_dir / ".env"
+    try:
+        return str(path) if path.stat().st_mode & 0o077 else None
+    except OSError:
+        return None
 
 
 def missing_required(settings: Settings) -> list:
@@ -132,4 +164,32 @@ def config_errors(settings: Settings) -> list:
     if settings.hosted and settings.live_trading_enabled:
         errors.append("TICKWISE_LIVE_TRADING_ENABLED=true is not allowed in hosted mode: the hosted service is "
                       "paper-only. Real-money trading needs a self-hosted Tickwise (docs/SELF_HOST.md).")
+    if settings.engine_isolation not in ("tenant", "shared"):
+        errors.append(f"TICKWISE_ENGINE_ISOLATION must be tenant or shared (got {settings.engine_isolation!r})")
+    if settings.billing_mode in ("test", "live") and settings.engine_isolation != "tenant":
+        errors.append("paid plans need TICKWISE_ENGINE_ISOLATION=tenant (one engine process per workspace)")
+    errors += billing_errors(settings)
+    return errors
+
+
+def billing_errors(settings: Settings) -> list:
+    """Billing must be fully and consistently configured, and live billing needs the terms approved."""
+    mode = settings.billing_mode
+    if mode == "off":
+        return []
+    if mode not in ("test", "live"):
+        return [f"TICKWISE_BILLING must be off, test or live (got {mode!r})"]
+    if not settings.hosted:
+        return ["TICKWISE_BILLING is only for the hosted service; a self-hosted Tickwise is never billed"]
+    errors = [f"TICKWISE_BILLING={mode} needs {name}" for name, value in (
+        ("STRIPE_SECRET_KEY", settings.stripe_secret_key), ("STRIPE_WEBHOOK_SECRET", settings.stripe_webhook_secret),
+        ("STRIPE_PRICE_PRO", settings.stripe_price_pro), ("STRIPE_PRICE_TEAM", settings.stripe_price_team)) if not value]
+    key = settings.stripe_secret_key
+    if key and not key.startswith((f"sk_{mode}_", f"rk_{mode}_")):
+        errors.append(f"TICKWISE_BILLING={mode} needs a Stripe {mode}-mode key (sk_{mode}_… or rk_{mode}_…)")
+    if mode == "live" and not settings.billing_terms_approved:
+        errors.append("TICKWISE_BILLING=live needs TICKWISE_BILLING_TERMS_APPROVED: paid plans open only after "
+                      "the terms, privacy policy and pricing have been reviewed by a lawyer")
+    if not settings.public_url.startswith("https://"):
+        errors.append("TICKWISE_BILLING needs an https:// TICKWISE_PUBLIC_URL")
     return errors

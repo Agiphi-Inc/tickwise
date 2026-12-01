@@ -20,18 +20,36 @@ from pydantic import ValidationError
 
 from . import __version__
 from .alerts import build as build_alert
-from .auth import PasswordGate, Signer, verify_password
-from .config import config_errors, load_settings
+from .auth import PasswordGate, Signer, password_mark, verify_password
+from .config import config_errors, load_settings, loose_env_file
 from .crypto import SecretBox, mask
 from .db import Database
 from .health import snapshot
 from .kalshi import KalshiError, KeyedClient, load_private_key
+from . import presenting, reconcile
 from .rules import PriceBandRule, parse_rule
 
 SESSION_COOKIE = "tw_session"
 DAY = 86400.0
 OWNER = "owner"
 WEBHOOK_RE = re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+")
+
+
+class HeadAsGet:
+    """Answer HEAD wherever GET is answered (uptime checkers probe with HEAD): route it as GET, send no body."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            return await self.app(scope, receive, send)
+
+        async def without_body(message):
+            if message["type"] == "http.response.body":
+                message = {**message, "body": b""}
+            await send(message)
+        await self.app({**scope, "method": "GET"}, receive, without_body)
 
 
 def create_app(settings=None, http=None, mailer=None) -> FastAPI:
@@ -61,15 +79,23 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     templates.env.filters["utc"] = lambda ts: time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(float(ts or 0)))
     secure_cookie = settings.public_url.startswith("https://")
     app = FastAPI(title="Tickwise", version=__version__, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(HeadAsGet)
     app.state.db, app.state.box, app.state.signer, app.state.settings = db, box, signer, settings
     static_dir = Path(__file__).parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
     # ---- helpers -------------------------------------------------------------------
+    owner_mark = password_mark(settings.admin_password_hash) if settings.selfhost else None
+
     def session(request):
         data = signer.read_session(request.cookies.get(SESSION_COOKIE))
         if not data or not db.tenant(data["t"]):
             return None
+        if settings.selfhost:
+            # A session ends when the owner password changes, and when the owner signs out
+            # (which signs out every browser, so a copied cookie stops working too).
+            if data.get("p") != owner_mark or data["_at"] < float(db.get_meta("sessions_after", 0)):
+                return None
         return data
 
     def require(request):
@@ -96,12 +122,28 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
 
     def render(request, name, **context):
         cookie = request.cookies.get(SESSION_COOKIE)
+        who = session(request)
+        context.setdefault("account_label", (db.tenant(who["t"]) or {}).get("name", "") if who else "")
         context.update(request=request, csrf=signer.csrf_token(cookie) if cookie else "",
                        live_enabled=settings.live_trading_enabled and settings.keys_allowed, version=__version__,
                        hosted=settings.hosted, selfhost=settings.selfhost, keys_allowed=settings.keys_allowed,
                        public_url=settings.public_url.rstrip("/"), slack_ready=bool(settings.slack_client_id),
-                       email_ready=settings.email_signin)
+                       email_ready=settings.email_signin,
+                       billing_on=settings.hosted and settings.billing_mode in ("test", "live"))
         return templates.TemplateResponse(request, name, context)
+
+    def bot_room(tenant_id):
+        """None if another bot may be created; otherwise the reason (paid-plan limit, hosted billing only)."""
+        limit = hooks["bot_limit"](tenant_id) if "bot_limit" in hooks else None
+        if limit is not None and len(db.bots(tenant_id)) >= limit:
+            return (f"Your plan allows {limit} bots. Delete one, or see Billing for a larger plan. "
+                    "Bots you already have keep running.")
+        return None
+
+    def history_since(tenant_id):
+        """Start of the trade history the plan shows (hosted billing only); 0 means all of it."""
+        days = hooks["history_days"](tenant_id) if "history_days" in hooks else None
+        return time.time() - days * DAY if days else 0
 
     def back(path, message=None):
         return RedirectResponse(path + (("?" + urlencode({"msg": message})) if message else ""), status_code=303)
@@ -117,6 +159,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
         response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://platform.slack-edge.com"
         if secure_cookie:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -127,7 +170,8 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         from types import SimpleNamespace
         hosted_pkg.register(app, SimpleNamespace(
             settings=settings, db=db, box=box, signer=signer, http=http, mailer=mailer, templates=templates,
-            render=render, back=back, session=session, hosted_only=hosted_only, secure_cookie=secure_cookie,
+            render=render, back=back, session=session, require=require, check_csrf=check_csrf, actor=actor,
+            hosted_only=hosted_only, secure_cookie=secure_cookie,
             hooks=hooks, SESSION_COOKIE=SESSION_COOKIE, DAY=DAY))
 
     # ---- public pages -----------------------------------------------------------
@@ -180,7 +224,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
             return back("/", "Wrong password.")
         gate.succeeded(address)
         response = back("/app")
-        response.set_cookie(SESSION_COOKIE, signer.session_cookie(db.LOCAL_TENANT, OWNER), max_age=12 * 3600,
+        response.set_cookie(SESSION_COOKIE, signer.session_cookie(db.LOCAL_TENANT, OWNER, mark=owner_mark), max_age=12 * 3600,
                             httponly=True, secure=secure_cookie, samesite="lax")
         db.audit(db.LOCAL_TENANT, OWNER, "signed_in")
         return response
@@ -188,6 +232,8 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     @app.post("/logout")
     def logout(request: Request, csrf: str = Form("")):
         check_csrf(request, csrf)
+        if settings.selfhost:
+            db.set_meta("sessions_after", time.time() + 1)
         response = back("/")
         response.delete_cookie(SESSION_COOKIE)
         return response
@@ -204,7 +250,9 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
             b["pnl_24h"] = db.realized_pnl(tenant["id"], since, bot_id=b["id"])
             b["open"] = len(db.open_positions(tenant["id"], b["id"]))
         return render(request, "overview.html", tenant=tenant, creds=creds, slack=db.slack_install(tenant["id"]),
+                      loose_env=loose_env_file(settings) if settings.selfhost else None,
                       email_account=str(s["u"]).startswith("email:") and not tenant.get("slack_team_id"),
+                      plan_name=hooks["plan_name"](tenant["id"]) if "plan_name" in hooks else None,
                       bots=bots, msg=msg, pnl_live=db.realized_pnl(tenant["id"], since, mode="live"),
                       pnl_paper=db.realized_pnl(tenant["id"], since, mode="paper"))
 
@@ -265,6 +313,34 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         db.delete_kalshi_credentials(s["t"], actor(s))
         return back("/app", "Kalshi key deleted. Live bots were switched to paper and stopped.")
 
+    RECONCILE_DAYS = 30
+
+    def keyed_client(tenant_id):
+        """A signed client for the owner's stored key, or None when no verified key is stored."""
+        creds = db.kalshi_credentials(tenant_id)
+        if not creds or not creds.get("verified_at"):
+            return None
+        return KeyedClient(settings.kalshi_api_base, box.open(creds["key_id_sealed"]), box.open(creds["private_key_sealed"]))
+
+    @app.get("/app/reconcile", response_class=HTMLResponse)
+    def reconcile_page(request: Request):
+        """Self-hosted: the engine's real-money results beside Kalshi's settlements (read-only)."""
+        s = require(request)
+        if not settings.keys_allowed:
+            raise HTTPException(404, "Not found.")
+        since = time.time() - RECONCILE_DAYS * DAY
+        client, report, problem = keyed_client(s["t"]), None, None
+        if client is None:
+            problem = "Connect and verify a Kalshi key first."
+        else:
+            try:
+                report = reconcile.compare(db.live_closed_positions(s["t"], since), client.settlements_since(since))
+            except KalshiError as exc:
+                problem = f"Kalshi refused the request ({exc.code}). Nothing was changed."
+            except httpx.HTTPError:
+                problem = "Kalshi could not be reached. Try again shortly."
+        return render(request, "reconcile.html", report=report, problem=problem, days=RECONCILE_DAYS)
+
     @app.get("/app/alerts", response_class=HTMLResponse)
     def alerts_form(request: Request, msg: str = ""):
         s = require(request)
@@ -303,7 +379,9 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     @app.get("/app/bots/new", response_class=HTMLResponse)
     def bot_new(request: Request, msg: str = ""):
         require(request)
-        return render(request, "bot_form.html", bot=None, rule=PriceBandRule().model_dump(), msg=msg)
+        chosen = presenting.starter(request.query_params.get("starter"))
+        return render(request, "bot_form.html", bot=None, rule=presenting.starter_rule(chosen and chosen["key"]),
+                      msg=msg, starters=presenting.STARTERS, chosen=chosen, hints=presenting.HINTS)
 
     @app.post("/app/bots/new")
     async def bot_create(request: Request):
@@ -317,6 +395,9 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
             rule = rule_from_form(form)
         except (ValidationError, ValueError) as exc:
             return back("/app/bots/new", f"Rule not saved: {exc}"[:300])
+        full = bot_room(s["t"])
+        if full:
+            return back("/app/bots/new", full)
         bot_id = db.create_bot(s["t"], name, series, rule, actor(s))
         return back(f"/app/bots/{bot_id}", "Bot created in paper mode. Start it when ready.")
 
@@ -328,8 +409,14 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
             raise HTTPException(404, "No such bot.")
         since = time.time() - DAY
         shadows = [b for b in db.bots(s["t"]) if b.get("shadow_of") == bot_id]
-        return render(request, "bot.html", bot=bot, rule=bot["rule"], msg=msg,
-                      positions=db.closed_positions(s["t"], bot_id, limit=50), open=db.open_positions(s["t"], bot_id),
+        shown_from = history_since(s["t"])
+        closed = db.closed_positions(s["t"], bot_id, since=shown_from, limit=500)
+        other = db.bot(s["t"], bot["shadow_of"]) if bot.get("shadow_of") else (shadows[0] if shadows else None)
+        versus = presenting.compare(closed, db.closed_positions(s["t"], other["id"], since=shown_from, limit=500)) if other else None
+        return render(request, "bot.html", bot=bot, rule=bot["rule"], msg=msg, hints=presenting.HINTS,
+                      stats=presenting.stats(closed), line=presenting.profit_line(closed), other=other, versus=versus,
+                      history_days=round((time.time() - shown_from) / DAY) if shown_from else None,
+                      positions=closed[:50], open=db.open_positions(s["t"], bot_id),
                       orders=db.orders(s["t"], bot_id, limit=30), pnl_24h=db.realized_pnl(s["t"], since, bot_id=bot_id),
                       pnl_all=db.realized_pnl(s["t"], 0, bot_id=bot_id), shadows=shadows,
                       has_key=bool((db.kalshi_credentials(s["t"]) or {}).get("verified_at")))
@@ -380,6 +467,9 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         bot = db.bot(s["t"], bot_id)
         if not bot:
             raise HTTPException(404, "No such bot.")
+        full = bot_room(s["t"])
+        if full:
+            return back(f"/app/bots/{bot_id}", full)
         shadow_id = db.create_bot(s["t"], f"{bot['name']} (shadow)", bot["series_ticker"], bot["rule"],
                                   actor(s), shadow_of=bot_id)
         db.set_bot_enabled(s["t"], shadow_id, True, actor(s))
@@ -398,7 +488,9 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     @app.get("/app/activity", response_class=HTMLResponse)
     def activity(request: Request):
         s = require(request)
-        return render(request, "activity.html", entries=db.audit_entries(s["t"], 100))
+        names = {b["id"]: b["name"] for b in db.bots(s["t"])}
+        return render(request, "activity.html",
+                      entries=[presenting.describe(e, names) for e in db.audit_entries(s["t"], 100)])
 
     return app
 

@@ -127,7 +127,7 @@ class Status(unittest.TestCase):
         from fastapi.testclient import TestClient
         from tickwise.web import create_app
         self.json, self.time = json, _t
-        self.s = settings()
+        self.s = settings(TICKWISE_ENGINE_ISOLATION="shared")     # the hashed-worker layout
         self.app = create_app(self.s)
         self.db = self.app.state.db
         self.client = TestClient(self.app, base_url="https://tickwise.test")

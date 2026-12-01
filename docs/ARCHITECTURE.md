@@ -45,8 +45,10 @@ Queue position is not modelled, so paper results are an approximation.
 
 ## Known limits of this first version
 
-- One engine process for all tenants (isolation is in the data layer and per-bot error
-  handling). Running each tenant's bots in its own container is the next hardening step.
+- Hosted: one engine process per workspace with a running bot, plus one market-data feed
+  process that is the only reader of Kalshi's public API (`tickwise/feed.py`, file
+  `data/feed.db`). Workspace processes fail closed on prices older than 5 seconds. All of them
+  share one container and its memory cap; a container per tenant is the next hardening step.
 - Live P&L is computed from the engine's own records; reconciling against Kalshi's fills and
   settlements ledger is planned.
 - After an engine restart, resting paper orders are not resumed (they are short-lived).

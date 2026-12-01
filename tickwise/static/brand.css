@@ -124,3 +124,49 @@ table.spec th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .st-warn { color: var(--warn); font-weight: 600; }
 .st-bad { color: var(--bad); font-weight: 600; }
 .st-muted { color: var(--muted); font-weight: 600; }
+
+/* Review, 30 Nov 2026: plan rows, product picture, shorter phone menu */
+.grid.three { grid-template-columns: repeat(3, 1fr); }
+.grid.two { grid-template-columns: repeat(2, 1fr); }
+@media (max-width: 860px) { .grid.three, .grid.two { grid-template-columns: 1fr; } }
+.shot { margin: 32px 0 0; }
+.shot img { width: 100%; height: auto; display: block; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 40px rgba(15, 23, 42, .10); }
+.shot figcaption { color: var(--muted); font-size: 13px; margin-top: 8px; }
+@media (max-width: 760px) { .navlinks a.wide { display: none; } }
+
+/* Footer brand matches the header brand (".foot a" made it a block and lost the gap) */
+.foot a.brand { display: flex; padding: 0; }
+.plan .btn { margin-top: 6px; }
+@media (max-width: 760px) { .foot > div:first-child { grid-column: 1 / -1; } }
+.brand span { white-space: nowrap; }
+
+/* Live demo bot on the home page */
+.demo { margin: 32px 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 14px; box-shadow: 0 12px 40px rgba(15, 23, 42, .10); }
+.demo-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 16px; flex-wrap: wrap; }
+.demo-status { margin: 6px 0 14px; color: var(--text); }
+.live-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--good); margin-right: 8px; vertical-align: 1px; }
+.live-dot.off { background: var(--muted); }
+.demo .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 14px; }
+.demo .tile { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.demo .tile b { display: block; font-size: 24px; line-height: 1.2; color: var(--text); }
+.demo .tile small { font-size: 12px; color: var(--muted); }
+.demo .pos, .demo .tile b.pos { color: var(--good); } .demo .neg, .demo .tile b.neg { color: var(--bad); }
+.demo .chart { width: 100%; height: 130px; display: block; }
+.demo .chart polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.demo .chart line { stroke: var(--line-2); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.demo-recent { width: 100%; border-collapse: collapse; font-size: 14px; margin-top: 12px; }
+.demo-recent th, .demo-recent td { text-align: left; padding: 6px 6px; border-top: 1px solid var(--line); }
+.demo-recent th { color: var(--muted); font-weight: 600; font-size: 12px; border-top: 0; }
+.demo-recent td b { font-weight: 600; }
+.demo-note { margin: 12px 0 0; }
+.demo [hidden] { display: none; }
+@media (max-width: 760px) { .demo .tiles { grid-template-columns: 1fr 1fr; } .demo-recent th:nth-child(3), .demo-recent td:nth-child(3) { display: none; } }
+/* Motion, once and small: the line draws in, a changed number is marked briefly, the dot breathes. */
+@media (prefers-reduced-motion: no-preference) {
+  .demo .chart { animation: demo-draw .9s ease-out both; }
+  .live-dot:not(.off) { animation: demo-pulse 2.4s ease-in-out infinite; }
+  .demo .changed { animation: demo-mark 1.2s ease-out; }
+}
+@keyframes demo-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes demo-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes demo-mark { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } to { background: transparent; } }

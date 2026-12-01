@@ -60,16 +60,25 @@ class Signer:
         return data if isinstance(data, dict) and data.get("e") and data.get("n") else None
 
     # sessions ---------------------------------------------------------------------
-    def session_cookie(self, tenant_id, slack_user_id) -> str:
-        return self._session.dumps({"t": tenant_id, "u": slack_user_id})
+    def session_cookie(self, tenant_id, slack_user_id, mark=None) -> str:
+        """`mark` ties a self-hosted session to the owner password it was opened with."""
+        data = {"t": tenant_id, "u": slack_user_id}
+        if mark:
+            data["p"] = mark
+        return self._session.dumps(data)
 
     def read_session(self, cookie):
+        """The session's data plus "_at", the time it was issued; None if invalid or expired."""
         if not cookie:
             return None
         try:
-            return self._session.loads(cookie, max_age=SESSION_MAX_AGE)
+            data, issued = self._session.loads(cookie, max_age=SESSION_MAX_AGE, return_timestamp=True)
         except (BadSignature, SignatureExpired):
             return None
+        if not isinstance(data, dict):
+            return None
+        data["_at"] = issued.timestamp()
+        return data
 
     def csrf_token(self, cookie) -> str:
         return hmac.new(self._csrf_key, str(cookie).encode(), hashlib.sha256).hexdigest()
@@ -131,26 +140,40 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+def password_mark(stored_hash: str) -> str:
+    """A short fingerprint of the stored password hash. A session carries it, so changing the
+    owner password signs every older session out."""
+    return hashlib.sha256(("mark:" + str(stored_hash or "")).encode()).hexdigest()[:16]
+
+
 class PasswordGate:
-    """Per-address failure counter: after FREE_TRIES failures, each try must wait longer."""
+    """Slows password guessing. Per address: after FREE_TRIES failures each try must wait
+    longer. Across all addresses: after TOTAL_TRIES failures every try waits TOTAL_DELAY, so
+    a caller that changes its apparent address (a forged X-Forwarded-For) gains nothing."""
     FREE_TRIES = 5
     WINDOW = 900
+    TOTAL_TRIES = 30
+    TOTAL_DELAY = 30
 
     def __init__(self, clock=time.time):
         self.clock = clock
         self._fails = {}
+        self._all = []
 
     def wait_seconds(self, address) -> int:
         now = self.clock()
+        self._all = [t for t in self._all if now - t < self.WINDOW]
+        everyone = max(0, int(self._all[-1] + self.TOTAL_DELAY - now)) if len(self._all) >= self.TOTAL_TRIES else 0
         fails = [t for t in self._fails.get(address, []) if now - t < self.WINDOW]
         self._fails[address] = fails
         if len(fails) < self.FREE_TRIES:
-            return 0
+            return everyone
         delay = min(self.WINDOW, 2 ** (len(fails) - self.FREE_TRIES) * 15)
-        return max(0, int(fails[-1] + delay - now))
+        return max(everyone, int(fails[-1] + delay - now), 0)
 
     def failed(self, address):
         self._fails.setdefault(address, []).append(self.clock())
+        self._all.append(self.clock())
 
     def succeeded(self, address):
         self._fails.pop(address, None)

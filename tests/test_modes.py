@@ -57,7 +57,6 @@ class HostedIsPaperOnly(unittest.TestCase):
             build_context(s)
 
     @needs_hosted
-
     def test_stored_keys_are_purged_and_live_bots_returned_to_paper(self):
         s = settings(mode="hosted")
         db, box = Database(s.database_path), SecretBox(s.master_key)
@@ -81,7 +80,6 @@ class HostedIsPaperOnly(unittest.TestCase):
         self.assertIn("self-hosted", reason)
 
     @needs_hosted
-
     def test_password_login_does_not_exist(self):
         client = TestClient(create_app(settings(mode="hosted"), http=FakeHTTP()), base_url="https://tickwise.test")
         self.assertEqual(client.post("/login", data={"password": OWNER_PASSWORD}).status_code, 404)
