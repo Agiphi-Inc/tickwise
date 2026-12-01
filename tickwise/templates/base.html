@@ -21,14 +21,26 @@ button.secondary{background:transparent;color:var(--ink);border:1px solid var(--
 input,select,textarea{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
 label{display:block;font-size:13px;color:var(--muted);margin:8px 0 3px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:4px 16px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.banner{background:var(--bad);color:#fff;padding:8px 16px;text-align:center;font-weight:600}
-@media (max-width:600px){table{font-size:13px}th:nth-child(n+5),td:nth-child(n+5){display:none}}
+.hint{display:block;font-size:12px;color:var(--muted);margin-top:3px;line-height:1.35}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:0 0 14px}
+.tile{border:1px solid var(--line);border-radius:8px;padding:10px 12px}.tile b{display:block;font-size:22px;line-height:1.2}.tile span{font-size:12px;color:var(--muted)}
+.chart{width:100%;height:auto;display:block}.chart polyline{fill:none;stroke:var(--accent);stroke-width:2;vector-effect:non-scaling-stroke}.chart line{stroke:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:12px 0}.steps div{border:1px solid var(--line);border-radius:8px;padding:12px}
+.starters{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:0 0 6px}
+.starters a{display:block;border:1px solid var(--line);border-radius:8px;padding:10px 12px;text-decoration:none;color:var(--ink)}.starters a.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.starters a b{display:block}.starters a span{font-size:13px;color:var(--muted)}
+details>summary{cursor:pointer;font-weight:600}details.rule>summary{font-size:17px}details[open]>summary{margin-bottom:10px}
+.topnav a{color:var(--muted);font-weight:400}.topnav a.here{color:var(--ink);font-weight:600}.who{font-size:13px;color:var(--muted)}
+.feed{list-style:none;margin:0;padding:0}.feed li{padding:8px 0;border-bottom:1px solid var(--line)}.feed li:last-child{border:0}.feed time{display:block;font-size:12px;color:var(--muted)}
+@media (max-width:600px){table{font-size:13px}th:nth-child(n+5),td:nth-child(n+5){display:none}header{flex-wrap:wrap;gap:8px}.who{display:none}}
 </style>
 </head>
 <body>
 {% if hosted %}<div class="banner" style="background:var(--warn)">Paper trading only. This hosted Tickwise never holds a Kalshi key; real money needs a self-hosted copy.</div>
 {% elif not live_enabled %}<div class="banner" style="background:var(--warn)">Paper trading only: real-money trading is off in this installation's settings.</div>{% endif %}
 <header><a href="/app" style="display:flex;align-items:center;gap:9px"><img src="/static/mark.svg" alt="" width="26" height="26">Tickwise <span class="muted" style="font:500 11px ui-monospace,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase">by Agiphi</span></a>
-{% if csrf %}<span class="row"><a href="/app/activity" class="muted" style="font-weight:400">Activity</a>
+{% if csrf %}{% set here = request.url.path %}<span class="row topnav"><a href="/app" class="{{ 'here' if here == '/app' or here.startswith('/app/bots') }}">Bots</a><a href="/app/activity" class="{{ 'here' if here == '/app/activity' }}">Activity</a>{% if billing_on %}<a href="/app/billing" class="{{ 'here' if here == '/app/billing' }}">Billing</a>{% endif %}{% if hosted %}<a href="/docs">Docs</a>{% endif %}
+{% if account_label %}<span class="who">{{ account_label }}</span>{% endif %}
 <form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Sign out</button></form></span>{% endif %}
 </header>
 <main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block body %}{% endblock %}</main>

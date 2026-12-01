@@ -1,2 +1,3 @@
-{% extends "base.html" %}{% block body %}<h1>Activity</h1><div class="card"><table><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Detail</th></tr>
-{% for e in entries %}<tr><td>{{ e.at|utc }}</td><td>{{ e.actor or '' }}</td><td>{{ e.action }}</td><td class="muted">{{ e.detail or '' }}</td></tr>{% endfor %}</table></div>{% endblock %}
+{% extends "base.html" %}{% block body %}<h1>Activity</h1><div class="card">
+{% if entries %}<ul class="feed">{% for e in entries %}<li><b>{{ e.who }}</b> {{ e.text }}<time>{{ e.at|utc }} UTC</time></li>{% endfor %}</ul>
+{% else %}<p class="muted">Nothing yet. Changes to bots and settings are listed here.</p>{% endif %}</div>{% endblock %}

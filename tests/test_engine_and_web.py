@@ -147,7 +147,6 @@ class Web(unittest.TestCase):
         return re.search(r'name="csrf" value="([0-9a-f]+)"', page.text).group(1), link
 
     @needs_hosted
-
     def test_slack_commands_require_a_valid_signature(self):
         res = self.client.post("/slack/commands", content=b"team_id=TA&text=stop", headers={
             "X-Slack-Request-Timestamp": str(int(time.time())), "X-Slack-Signature": "v0=bad"})
@@ -158,7 +157,6 @@ class Web(unittest.TestCase):
         self.assertFalse(self.db.tenant(self.b)["emergency_stop"])
 
     @needs_hosted
-
     def test_dashboard_needs_a_session_and_links_work_once(self):
         self.assertIn(self.client.get("/app", follow_redirects=False).status_code, (303, 307))
         _, link = self.sign_in()
@@ -168,7 +166,6 @@ class Web(unittest.TestCase):
         self.assertIn(other.get("/app", follow_redirects=False).status_code, (303, 307))
 
     @needs_hosted
-
     def test_forms_need_csrf_and_tenants_cannot_reach_each_other(self):
         csrf, _ = self.sign_in()
         form = {"name": "fav", "series_ticker": "kxeth15m", "min_price": "0.95", "max_price": "0.99"}
@@ -184,7 +181,6 @@ class Web(unittest.TestCase):
         self.assertFalse(self.db.bot(self.b, foreign)["enabled"])
 
     @needs_hosted
-
     def test_bad_rule_and_bad_key_are_refused_without_saving(self):
         csrf, _ = self.sign_in()
         res = self.client.post("/app/bots/new", data={"csrf": csrf, "name": "x", "series_ticker": "S", "min_price": "0.9", "max_price": "0.5"})
@@ -192,7 +188,6 @@ class Web(unittest.TestCase):
         self.assertEqual(self.db.bots(self.a), [])
 
     @needs_hosted
-
     def test_hosted_never_accepts_a_kalshi_key_or_live_mode(self):
         csrf, _ = self.sign_in()
         self.assertEqual(self.client.post("/app/kalshi", data={"csrf": csrf, "key_id": "k", "private_key": "x"}).status_code, 404)
@@ -204,7 +199,6 @@ class Web(unittest.TestCase):
         self.assertEqual(self.db.bot(self.a, bot_id)["mode"], "paper")
 
     @needs_hosted
-
     def test_shadow_copies_the_rule_in_paper(self):
         csrf, _ = self.sign_in()
         bot_id = self.db.create_bot(self.a, "b", "S", PriceBandRule(min_price=0.9, max_price=0.99).model_dump(), "x")
@@ -213,7 +207,6 @@ class Web(unittest.TestCase):
         self.assertEqual((shadow["shadow_of"], shadow["mode"], shadow["enabled"], shadow["rule"]["min_price"]), (bot_id, "paper", True, 0.9))
 
     @needs_hosted
-
     def test_security_headers_and_no_api_docs(self):
         res = self.client.get("/")
         self.assertEqual(res.headers["X-Frame-Options"], "DENY")

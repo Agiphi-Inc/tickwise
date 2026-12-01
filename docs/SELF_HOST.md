@@ -45,6 +45,32 @@ a $1,000 paper balance. Let it run long enough to judge — hundreds of trades, 
 Switching off: set the flag back to `false` (nothing real trades), press **Emergency stop**, or
 delete the key on the Kalshi page (live bots return to paper).
 
+### Check the results against Kalshi
+
+On the overview page choose **Check results against Kalshi**. It lists the last 30 days of
+real-money trades market by market: what Tickwise recorded beside what Kalshi's settlement list
+says, and marks anything that disagrees. It is read-only. Do this after your first few real
+trades and from time to time after that. Markets a bot sold out of before settlement are listed
+but not compared, and markets you traded yourself in the same account show as "not from Tickwise".
+
+### What Tickwise does when things go wrong
+
+- **Kalshi does not answer when an order is sent.** The order may or may not exist. Tickwise
+  marks it "unknown", sends an alert, and does not enter that market again. Look at your open
+  orders and positions on Kalshi.
+- **The engine restarts while a bid is resting.** On start-up it asks Kalshi about every order it
+  was still waiting on, cancels what is still resting, and records what filled. If Kalshi cannot
+  be reached, the bot does not trade until it can.
+- **An exit only partly fills.** The sold part is booked and the rest stays open and is tried again.
+- A bot enters each market at most once, including across restarts.
+
+### Signing in and out
+
+Signing out ends every session, on every browser. Changing the owner password does the same.
+After many wrong passwords, every further try has to wait, whatever address it comes from.
+If the overview page says your settings file can be read by other users, run
+`chmod 600 data/.env`: that file holds the key that decrypts your Kalshi key.
+
 ## Reaching the dashboard from elsewhere
 
 The dashboard listens on 127.0.0.1 only. Do not publish port 8000 to the internet. To use it

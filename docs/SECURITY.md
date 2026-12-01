@@ -27,5 +27,17 @@ self-hosted mode, where the only key is the owner's own, on the owner's machine.
   confirmation REAL MONEY; switching mode stops the bot.
 - **Self-hosted dashboard** listens on 127.0.0.1 only; reach it by SSH tunnel or a private
   network, or behind HTTPS.
+- **Self-hosted sessions**: a session carries a fingerprint of the owner password hash, so
+  changing the password ends older sessions; signing out records a time before which no session is
+  accepted, so a copied cookie stops working too. Password guessing is slowed per address and,
+  after 30 failures in 15 minutes, for every address (a forged `X-Forwarded-For` gains nothing).
+- **Settings file**: `data/.env` holds the master key. The dashboard warns when other users on
+  the machine can read it. Anyone who can read both `data/.env` and the database can decrypt the
+  stored Kalshi key; that is inherent in running unattended.
+- **Real orders are never doubled or lost silently**: an order with no answer from Kalshi is
+  marked unknown and its market is not entered again; orders left open by a restart are resolved
+  with Kalshi before the bot trades; one entry per market is enforced from the database.
+- **Review status**: the key handling and sign-in were reviewed internally on 2026-11-30. An
+  independent review has not been done.
 
 Report a vulnerability privately to the maintainers; do not open a public issue.

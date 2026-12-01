@@ -1,10 +1,37 @@
 {% extends "base.html" %}{% block body %}
+{% macro money(v) %}<b class="{{ 'pos' if v > 0 else 'neg' if v < 0 else '' }}">{{ '%+.2f'|format(v) }}</b>{% endmacro %}
+<p class="muted" style="margin:0"><a href="/app">Bots</a> / {{ bot.series_ticker }}{% if other and bot.shadow_of %} / shadow of <a href="/app/bots/{{ other.id }}">{{ other.name }}</a>{% endif %}</p>
 <h1>{{ bot.name }} <span class="pill {{ 'live' if bot.mode == 'live' else 'paper' }}">{{ 'REAL MONEY' if bot.mode == 'live' else 'paper' }}</span></h1>
-<div class="grid">
-<div class="card"><h2>State</h2><p>{{ bot.series_ticker }} · {{ 'running' if bot.enabled else 'stopped' }}<br><span class="muted">{{ bot.status_text or '—' }}</span></p>
-<form method="post" action="/app/bots/{{ bot.id }}/enable"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ '0' if bot.enabled else '1' }}"><button class="{{ 'secondary' if bot.enabled else '' }}">{{ 'Stop' if bot.enabled else 'Start' }}</button></form></div>
-<div class="card"><h2>Results</h2><p>24 h: <b class="{{ 'pos' if pnl_24h > 0 else 'neg' if pnl_24h < 0 else '' }}">{{ '%+.2f'|format(pnl_24h) }}</b> · all time: <b class="{{ 'pos' if pnl_all > 0 else 'neg' if pnl_all < 0 else '' }}">{{ '%+.2f'|format(pnl_all) }}</b> USD
-{% if bot.mode == 'paper' %}<br><span class="muted">Paper balance ${{ '%.2f'|format(bot.paper_balance_dollars) }}</span>{% endif %}</p></div>
+<div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start">
+<div><h2>{{ 'Running' if bot.enabled else 'Stopped' }}</h2><p class="muted" style="margin:0">{{ bot.status_text or 'No status yet.' }}</p></div>
+<form method="post" action="/app/bots/{{ bot.id }}/enable"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="on" value="{{ '0' if bot.enabled else '1' }}"><button class="{{ 'secondary' if bot.enabled else '' }}">{{ 'Stop' if bot.enabled else 'Start' }}</button></form></div></div>
+<div class="card"><h2>Results</h2>
+<div class="tiles">
+<div class="tile">{{ money(stats.pnl) }}<span>Profit, USD{% if history_days %} ({{ history_days }} days){% endif %}</span></div>
+<div class="tile">{{ money(pnl_24h) }}<span>Last 24 hours</span></div>
+<div class="tile"><b>{{ stats.trades }}</b><span>Closed trades</span></div>
+<div class="tile"><b>{{ '%.0f%%'|format(stats.win_rate) if stats.win_rate is not none else '—' }}</b><span>Won ({{ stats.wins }} of {{ stats.trades }})</span></div>
+<div class="tile"><b>{{ '%+.2f'|format(stats.average) if stats.average is not none else '—' }}</b><span>Average per trade</span></div>
+{% if bot.mode == 'paper' %}<div class="tile"><b>${{ '%.2f'|format(bot.paper_balance_dollars) }}</b><span>Paper balance</span></div>{% endif %}
+</div>
+{% if line %}<svg class="chart" viewBox="0 0 {{ line.width }} {{ line.height }}" preserveAspectRatio="none" role="img" aria-label="Running profit over {{ stats.trades }} closed trades, ending at {{ '%+.2f'|format(line.final) }} dollars">
+<line x1="0" x2="{{ line.width }}" y1="{{ line.zero_y }}" y2="{{ line.zero_y }}"></line><polyline points="{{ line.points }}"></polyline></svg>
+<p class="muted" style="margin:6px 0 0;font-size:13px">Running profit, oldest trade on the left. The grey line is zero. Range {{ '%+.2f'|format(line.low) }} to {{ '%+.2f'|format(line.high) }} USD.{% if bot.mode == 'paper' %} Simulated results; live trading can differ.{% endif %}</p>
+{% else %}<p class="muted" style="margin:0">A profit chart appears here after two closed trades.</p>{% endif %}</div>
+{% if versus %}<div class="card"><h2>{{ 'This shadow' if bot.shadow_of else 'This bot' }} compared with <a href="/app/bots/{{ other.id }}">{{ other.name }}</a></h2>
+<table><tr><th></th><th>{{ bot.name }}</th><th>{{ other.name }}</th></tr>
+<tr><td>Profit, USD</td><td>{{ money(versus.first.pnl) }}</td><td>{{ money(versus.second.pnl) }}</td></tr>
+<tr><td>Closed trades</td><td>{{ versus.first.trades }}</td><td>{{ versus.second.trades }}</td></tr>
+<tr><td>Won</td><td>{{ '%.0f%%'|format(versus.first.win_rate) if versus.first.win_rate is not none else '—' }}</td><td>{{ '%.0f%%'|format(versus.second.win_rate) if versus.second.win_rate is not none else '—' }}</td></tr></table>
+{% if versus.rows %}<details style="margin-top:10px"><summary>Market by market ({{ versus.both }} traded by both)</summary>
+<table><tr><th>Market</th><th>{{ bot.name }}</th><th>{{ other.name }}</th></tr>
+{% for r in versus.rows %}<tr><td>{{ r.market }}</td><td>{% if r.first is not none %}{{ money(r.first) }}{% else %}<span class="muted">no trade</span>{% endif %}</td><td>{% if r.second is not none %}{{ money(r.second) }}{% else %}<span class="muted">no trade</span>{% endif %}</td></tr>{% endfor %}</table></details>
+{% else %}<p class="muted" style="margin:10px 0 0">Neither has closed a trade yet. Change one rule and let both run on the same markets.</p>{% endif %}</div>{% endif %}
+<div class="card"><h2>Open positions</h2>{% if open %}<table><tr><th>Market</th><th>Side</th><th>Contracts</th><th>Entry</th></tr>{% for p in open %}<tr><td>{{ p.market_ticker }}</td><td>{{ p.side|upper }}</td><td>{{ '%g'|format(p.contracts) }}</td><td>${{ '%.2f'|format(p.entry_price) }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">None.</p>{% endif %}</div>
+<div class="card"><h2>Closed positions</h2>{% if history_days %}<p class="muted">Your plan shows the last {{ history_days }} days.</p>{% endif %}{% if positions %}<table><tr><th>Market</th><th>P&amp;L</th><th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th></tr>
+{% for p in positions[:15] %}<tr><td>{{ p.market_ticker }}</td><td class="{{ 'pos' if p.pnl_dollars > 0 else 'neg' }}">{{ '%+.2f'|format(p.pnl_dollars) }}</td><td>{{ p.side|upper }}</td><td>${{ '%.2f'|format(p.entry_price) }}</td><td>${{ '%.2f'|format(p.exit_price or 0) }}</td><td>{{ p.exit_reason }}</td></tr>{% endfor %}</table>{% if positions|length > 15 %}<details style="margin-top:10px"><summary>Show {{ positions|length - 15 }} older trades</summary><table>{% for p in positions[15:] %}<tr><td>{{ p.market_ticker }}</td><td class="{{ 'pos' if p.pnl_dollars > 0 else 'neg' }}">{{ '%+.2f'|format(p.pnl_dollars) }}</td><td>{{ p.side|upper }}</td><td>${{ '%.2f'|format(p.entry_price) }}</td><td>${{ '%.2f'|format(p.exit_price or 0) }}</td><td>{{ p.exit_reason }}</td></tr>{% endfor %}</table></details>{% endif %}{% else %}<p class="muted">None yet.</p>{% endif %}</div>
+<div class="card"><details class="rule"><summary>Rule and settings</summary><form method="post" action="/app/bots/{{ bot.id }}/edit"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Name</label><input name="name" value="{{ bot.name }}" maxlength="60">{% include "_rule_fields.html" %}<p><button>Save rule</button></p></form></details></div>
 <div class="card"><h2>Mode</h2>
 {% if bot.mode == 'paper' %}
 {% if not keys_allowed %}<p class="muted">Paper only here. To trade this rule with real money, self-host Tickwise and copy the rule across.</p>
@@ -14,13 +41,8 @@
 {% else %}<form method="post" action="/app/bots/{{ bot.id }}/mode"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="paper"><button class="secondary">Switch back to paper</button></form>{% endif %}
 {% if not bot.shadow_of %}<form method="post" action="/app/bots/{{ bot.id }}/shadow" style="margin-top:8px"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Start a paper shadow</button></form>{% endif %}
 {% for sh in shadows %}<p class="muted">Shadow: <a href="/app/bots/{{ sh.id }}">{{ sh.name }}</a></p>{% endfor %}</div>
-</div>
-<div class="card"><h2>Rule</h2><form method="post" action="/app/bots/{{ bot.id }}/edit"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>Name</label><input name="name" value="{{ bot.name }}" maxlength="60">{% include "_rule_fields.html" %}<p><button>Save rule</button></p></form></div>
-<div class="card"><h2>Open positions</h2>{% if open %}<table><tr><th>Market</th><th>Side</th><th>Contracts</th><th>Entry</th></tr>{% for p in open %}<tr><td>{{ p.market_ticker }}</td><td>{{ p.side|upper }}</td><td>{{ '%g'|format(p.contracts) }}</td><td>${{ '%.2f'|format(p.entry_price) }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">None.</p>{% endif %}</div>
-<div class="card"><h2>Closed positions</h2>{% if positions %}<table><tr><th>Market</th><th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>P&amp;L</th></tr>
-{% for p in positions %}<tr><td>{{ p.market_ticker }}</td><td>{{ p.side|upper }}</td><td>${{ '%.2f'|format(p.entry_price) }}</td><td>${{ '%.2f'|format(p.exit_price or 0) }}</td><td>{{ p.exit_reason }}</td><td class="{{ 'pos' if p.pnl_dollars > 0 else 'neg' }}">{{ '%+.2f'|format(p.pnl_dollars) }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">None yet.</p>{% endif %}</div>
 <div class="card"><h2>Recent orders</h2>{% if orders %}<table><tr><th>Market</th><th>Action</th><th>Price</th><th>Contracts</th><th>Status</th><th>Note</th></tr>
 {% for o in orders %}<tr><td>{{ o.market_ticker }}</td><td>{{ o.action }} {{ o.side|upper }}</td><td>${{ '%.2f'|format(o.price) }}</td><td>{{ '%g'|format(o.contracts) }}</td><td>{{ o.status }}</td><td class="muted">{{ o.note or '' }}</td></tr>{% endfor %}</table>{% else %}<p class="muted">None yet.</p>{% endif %}</div>
-<form method="post" action="/app/bots/{{ bot.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Delete bot</button></form>
+<div class="card"><details><summary>Delete this bot</summary><p class="muted">Deleting removes the bot and its settings. A bot that still holds a position cannot be deleted until it settles.</p>
+<form method="post" action="/app/bots/{{ bot.id }}/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Yes, delete {{ bot.name }}</button></form></details></div>
 {% endblock %}

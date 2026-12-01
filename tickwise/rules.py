@@ -53,6 +53,20 @@ def parse_rule(data: dict) -> PriceBandRule:
     return RULE_TYPES[rule_type].model_validate(data)
 
 
+def watched(rule: PriceBandRule, quote: dict) -> Optional[tuple]:
+    """(side, ask) the rule is looking at now, whether or not that ask is inside the band."""
+    yes_ask, no_ask = quote.get("yes_ask"), quote.get("no_ask")
+    if yes_ask is None or no_ask is None:
+        return None
+    if rule.side in ("yes", "no"):
+        side = rule.side
+    elif yes_ask == no_ask:
+        return None
+    else:
+        side = "yes" if (yes_ask > no_ask) == (rule.side == "favourite") else "no"
+    return side, (yes_ask if side == "yes" else no_ask)
+
+
 def choose_side(rule: PriceBandRule, quote: dict) -> Optional[str]:
     """The outcome ('yes'/'no') the rule would buy now, if its ask is inside the band."""
     yes_ask, no_ask = quote.get("yes_ask"), quote.get("no_ask")

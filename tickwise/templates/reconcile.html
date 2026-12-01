@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block body %}
+{% macro money(v) %}{% if v is none %}<span class="muted">—</span>{% else %}<b class="{{ 'pos' if v > 0 else 'neg' if v < 0 else '' }}">{{ '%+.2f'|format(v) }}</b>{% endif %}{% endmacro %}
+<p class="muted" style="margin:0"><a href="/app">Bots</a> / Check against Kalshi</p>
+<h1>Real-money results checked against Kalshi</h1>
+<p class="muted">The last {{ days }} days of real-money trades, market by market: what this Tickwise recorded beside what Kalshi's settlement list says. Read-only; nothing is changed in your Kalshi account.</p>
+{% if problem %}<div class="msg" style="border-color:var(--bad)">{{ problem }}</div>
+{% else %}
+<div class="card"><h2>{% if not report.compared %}Nothing to compare yet{% elif not report.problems %}Everything compared agrees{% else %}{{ report.problems|length }} market{{ '' if report.problems|length == 1 else 's' }} need{{ 's' if report.problems|length == 1 else '' }} a look{% endif %}</h2>
+<div class="tiles">
+<div class="tile"><b>{{ report.matching }} of {{ report.compared }}</b><span>Markets that agree</span></div>
+<div class="tile">{{ money(report.engine_total) }}<span>Tickwise's total, USD</span></div>
+<div class="tile">{{ money(report.kalshi_total) }}<span>Kalshi's total, USD</span></div>
+<div class="tile"><b>{{ report.outside }}</b><span>Settled outside Tickwise</span></div>
+</div>
+<p class="muted" style="margin:0;font-size:13px">Totals cover the markets compared. Markets a bot sold out of before settlement are listed but not compared. Markets settled in your account with no Tickwise position are trades made elsewhere, or trades Tickwise did not record.</p></div>
+{% if report.rows %}<div class="card"><h2>Market by market</h2>
+<table><tr><th>Market</th><th>Check</th><th>Tickwise</th><th>Kalshi</th><th>Difference</th><th>Note</th></tr>
+{% for r in report.rows %}<tr><td>{{ r.market }}</td>
+<td><span class="pill {{ 'on' if r.verdict == 'match' else 'live' if r.verdict in ('differs', 'not at Kalshi') else '' }}">{{ r.verdict }}</span></td>
+<td>{{ money(r.engine_pnl) }}</td><td>{{ money(r.kalshi_pnl) }}</td><td>{{ money(r.difference) }}</td><td class="muted">{{ r.note }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% endif %}
+{% endblock %}

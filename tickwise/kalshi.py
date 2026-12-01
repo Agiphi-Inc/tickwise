@@ -159,6 +159,20 @@ class KeyedClient:
     def fills(self, order_id, ticker):
         return self.request("GET", "/portfolio/fills", params={"order_id": order_id, "ticker": ticker, "limit": 100}).get("fills", [])
 
+    def settlements_since(self, min_ts, max_pages=20) -> list:
+        """Every settlement in the account since `min_ts` (read-only), following Kalshi's pages."""
+        rows, cursor = [], None
+        for _ in range(max_pages):
+            params = {"min_ts": int(min_ts), "limit": 200}
+            if cursor:
+                params["cursor"] = cursor
+            data = self.request("GET", "/portfolio/settlements", params=params)
+            rows += data.get("settlements", [])
+            cursor = data.get("cursor")
+            if not cursor or not data.get("settlements"):
+                break
+        return rows
+
     def settlements(self, ticker):
         return self.request("GET", "/portfolio/settlements", params={"ticker": ticker, "limit": 50}).get("settlements", [])
 

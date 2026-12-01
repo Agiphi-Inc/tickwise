@@ -70,6 +70,10 @@ CREATE TABLE IF NOT EXISTS positions (
     pnl_dollars REAL
 );
 CREATE INDEX IF NOT EXISTS positions_bot ON positions(tenant_id, bot_id);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS orders (
     id TEXT PRIMARY KEY,                          -- our client order id
     tenant_id TEXT NOT NULL,
@@ -170,6 +174,23 @@ class Database:
                          (email, tenant_id, now, now))
             return tenant_id
 
+    DEMO_TENANT = "t_demo"
+
+    def ensure_demo(self, bot_name: str, series_ticker: str, rule: dict) -> str:
+        """The public demonstration account: one paper bot that anyone can watch on the home page.
+        Nobody can sign in to it (it has no Slack workspace and no email address). Returns its bot id."""
+        with self.connect() as conn:
+            if not conn.execute("SELECT 1 FROM tenants WHERE id = ?", (self.DEMO_TENANT,)).fetchone():
+                conn.execute("INSERT INTO tenants (id, slack_team_id, name, created_at) VALUES (?, NULL, ?, ?)",
+                             (self.DEMO_TENANT, "Tickwise demo", time.time()))
+            row = conn.execute("SELECT id FROM bots WHERE tenant_id = ? ORDER BY created_at LIMIT 1",
+                               (self.DEMO_TENANT,)).fetchone()
+        if row:
+            return row["id"]
+        bot_id = self.create_bot(self.DEMO_TENANT, bot_name, series_ticker, rule, "system")
+        self.set_bot_enabled(self.DEMO_TENANT, bot_id, True, "system")
+        return bot_id
+
     def use_token_once(self, nonce: str, keep_seconds: float = 86400) -> bool:
         """True the first time a nonce is seen, False after. Survives restarts."""
         now = time.time()
@@ -193,6 +214,10 @@ class Database:
     def heartbeats(self) -> list:
         with self.connect() as conn:
             return [dict(r) for r in conn.execute("SELECT * FROM engine_heartbeats ORDER BY worker")]
+
+    def forget_heartbeat(self, worker: str):
+        with self.connect() as conn:
+            conn.execute("DELETE FROM engine_heartbeats WHERE worker = ?", (worker,))
 
     def clear_heartbeats(self):
         with self.connect() as conn:
@@ -324,6 +349,25 @@ class Database:
             rows = conn.execute("SELECT * FROM bots WHERE enabled = 1 ORDER BY tenant_id, created_at").fetchall()
             return [self._bot(r) for r in rows]
 
+    def runnable_bots(self) -> list:
+        """For the engine only: every running bot, plus stopped bots that still hold a position
+        (those keep a runner so the position is settled or exited; they open nothing new)."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM bots WHERE enabled = 1 OR id IN (SELECT bot_id FROM positions WHERE closed_at IS NULL) "
+                "ORDER BY tenant_id, created_at").fetchall()
+            return [self._bot(r) for r in rows]
+
+    def watched_markets(self):
+        """For the market-data feed only: (series of running bots, markets with an open position).
+        Tickers only; no tenant data leaves the database through this."""
+        with self.connect() as conn:
+            series = {r[0] for r in conn.execute(
+                "SELECT DISTINCT series_ticker FROM bots WHERE enabled = 1 "
+                "OR id IN (SELECT bot_id FROM positions WHERE closed_at IS NULL)")}
+            tickers = {r[0] for r in conn.execute("SELECT DISTINCT market_ticker FROM positions WHERE closed_at IS NULL")}
+        return series, tickers
+
     def update_bot_rule(self, tenant_id, bot_id, name, series_ticker, rule: dict, actor):
         with self.connect() as conn:
             cur = conn.execute(
@@ -403,6 +447,61 @@ class Database:
             else:
                 rows = conn.execute("SELECT * FROM orders WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?",
                                     (tenant_id, limit)).fetchall()
+            return [dict(r) for r in rows]
+
+    # ---- small settings kept in the database ---------------------------------------------
+    def get_meta(self, key: str, default=None):
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_meta(self, key: str, value):
+        with self.connect() as conn:
+            conn.execute("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                         (key, str(value)))
+
+    # ---- orders and markets the engine must not lose track of ---------------------------
+    def unresolved_orders(self, tenant_id, bot_id, mode="live") -> list:
+        """Buy orders whose outcome the engine never recorded (it stopped, or the exchange did not answer)."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM orders WHERE tenant_id = ? AND bot_id = ? AND mode = ? AND action = 'buy' "
+                "AND status IN ('submitted', 'resting', 'unknown') ORDER BY created_at", (tenant_id, bot_id, mode)).fetchall()
+            return [dict(r) for r in rows]
+
+    def traded_market(self, tenant_id, bot_id, market_ticker) -> bool:
+        """True once this bot holds, held or may hold a position in the market (one entry per market)."""
+        with self.connect() as conn:
+            if conn.execute("SELECT 1 FROM positions WHERE tenant_id = ? AND bot_id = ? AND market_ticker = ? LIMIT 1",
+                            (tenant_id, bot_id, market_ticker)).fetchone():
+                return True
+            return bool(conn.execute(
+                "SELECT 1 FROM orders WHERE tenant_id = ? AND bot_id = ? AND market_ticker = ? AND action = 'buy' "
+                "AND status IN ('filled', 'unknown') LIMIT 1", (tenant_id, bot_id, market_ticker)).fetchone())
+
+    def split_position(self, tenant_id, position_id, sold, exit_price, reason, pnl_dollars) -> bool:
+        """Part of an open position was sold: book that part as closed and keep the rest open.
+        Entry fees are shared in proportion to the contracts."""
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM positions WHERE id = ? AND tenant_id = ? AND closed_at IS NULL",
+                               (position_id, tenant_id)).fetchone()
+            if not row or not 0 < sold < row["contracts"]:
+                return False
+            share = sold / row["contracts"]
+            now = time.time()
+            conn.execute("UPDATE positions SET contracts = ?, entry_fees = ? WHERE id = ?",
+                         (row["contracts"] - sold, row["entry_fees"] * (1 - share), position_id))
+            conn.execute(
+                "INSERT INTO positions (id, tenant_id, bot_id, mode, market_ticker, side, contracts, entry_price, entry_fees, "
+                "opened_at, closed_at, exit_price, exit_reason, pnl_dollars) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ("p_" + uuid.uuid4().hex[:16], tenant_id, row["bot_id"], row["mode"], row["market_ticker"], row["side"],
+                 sold, row["entry_price"], row["entry_fees"] * share, row["opened_at"], now, exit_price, reason, pnl_dollars))
+        return True
+
+    def live_closed_positions(self, tenant_id, since) -> list:
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM positions WHERE tenant_id = ? AND mode = 'live' AND closed_at IS NOT NULL "
+                                "AND closed_at >= ? ORDER BY closed_at DESC", (tenant_id, float(since))).fetchall()
             return [dict(r) for r in rows]
 
     def open_position(self, tenant_id, bot_id, mode, market_ticker, side, contracts, entry_price, entry_fees=0.0) -> str:

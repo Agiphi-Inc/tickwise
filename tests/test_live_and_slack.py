@@ -113,7 +113,8 @@ class SlackInstall(unittest.TestCase):
         self.assertNotIn("secret", install["webhook_url_sealed"] + install["bot_token_sealed"])
         self.assertEqual(app.state.box.open(install["webhook_url_sealed"]), "https://hooks.slack.test/T9/B/secret")
         client.get("/slack/oauth/callback", params={"code": "c", "state": app.state.signer.oauth_state()})
-        self.assertEqual(len(app.state.db.all_tenant_ids()), 1)
+        workspaces = [t for t in app.state.db.all_tenant_ids() if t != app.state.db.DEMO_TENANT]
+        self.assertEqual(len(workspaces), 1)
 
 
 if __name__ == "__main__":

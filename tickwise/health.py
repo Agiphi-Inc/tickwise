@@ -16,20 +16,26 @@ def snapshot(settings, db, now=None) -> dict:
     now = time.time() if now is None else now
     beats = {b["worker"]: b for b in db.heartbeats()}
     workers = [b for name, b in beats.items() if name.startswith("w")]
-    expected = settings.engine_workers
     alive = [b for b in workers if _age(now, b["at"]) <= STALE_WORKER]
-    if len(alive) >= expected:
-        engine = "ok"
-    elif alive:
-        engine = "degraded"
+    per_tenant = getattr(settings, "engine_isolation", "shared") == "tenant"
+    if per_tenant:
+        # One process per workspace with a running bot (the parent reports how many there should
+        # be, including any waiting for room), plus the parent itself and the market-data feed.
+        fresh = lambda name: name in beats and _age(now, beats[name]["at"]) <= STALE_WORKER
+        expected = int(beats["parent"]["bots"] or 0) if fresh("parent") else 0
+        core = fresh("parent") and fresh("feed")
+        engine = "down" if not core else "ok" if len(alive) >= expected else "degraded"
+        readers = [beats["feed"]] if fresh("feed") else []
     else:
-        engine = "down"
-    kalshi_ages = [a for a in (_age(now, b["kalshi_ok_at"]) for b in alive) if a is not None]
+        expected = settings.engine_workers
+        engine = "ok" if len(alive) >= expected else "degraded" if alive else "down"
+        readers = alive
+    kalshi_ages = [a for a in (_age(now, b["kalshi_ok_at"]) for b in readers) if a is not None]
     if kalshi_ages and min(kalshi_ages) <= KALSHI_STALE:
-        paused = all(not b["kalshi_trading"] for b in alive if b["kalshi_trading"] is not None)
+        paused = all(not b["kalshi_trading"] for b in readers if b["kalshi_trading"] is not None)
         kalshi = "paused" if paused else "ok"
     else:
-        kalshi = "unreachable" if alive else "unknown"
+        kalshi = "unreachable" if readers else "unknown"
     backup = {"status": "unknown", "last": None}
     try:
         data = json.loads((settings.data_dir / "backup_status.json").read_text())
@@ -52,6 +58,7 @@ def snapshot(settings, db, now=None) -> dict:
         "components": {
             "web": "ok",
             "engine": {"status": engine, "workers_running": len(alive), "workers_expected": expected,
+                       "per_workspace": per_tenant,
                        "restarts": int(parent["restarts"]) if parent else 0},
             "kalshi_market_data": kalshi,
             "backups": backup,
