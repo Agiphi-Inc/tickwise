@@ -171,6 +171,20 @@ class Linking(unittest.TestCase):
         self.assertEqual(r2.status_code, 303)
         self.assertTrue(r2.headers["location"].startswith("https://kalshi.test/oauth/authorize"))
 
+        # Engine build_context in hosted OAuth mode keeps OAuth links and live bots (only purges raw keys).
+        from tickwise.engine import build_context
+        from tickwise.kalshi_oauth import store_tokens
+        from tickwise.rules import PriceBandRule
+        store_tokens(app.state.db, app.state.box, tid, {"access_token": "a", "refresh_token": "r", "access_expires_at": 1e12, "refreshed_at": 1e12})
+        bid = app.state.db.create_bot(tid, "live-oauth", "KXBTC15M", PriceBandRule().model_dump(), "u")
+        app.state.db.set_bot_mode(tid, bid, "live", "u")
+        build_context(s)
+        self.assertIsNotNone(app.state.db.oauth_link(tid))
+        self.assertEqual(app.state.db.bot(tid, bid)["mode"], "live")
+        from tickwise.risk import entry_block
+        self.assertIsNone(entry_block(app.state.db, s, app.state.db.tenant(tid),
+                                      app.state.db.bot(tid, bid), PriceBandRule(), 1.0, 100.0))
+
 
 if __name__ == "__main__":
     unittest.main()

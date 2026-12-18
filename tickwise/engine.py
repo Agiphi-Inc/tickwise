@@ -331,7 +331,7 @@ def build_context(settings, workers=1, feed_reader=False):
         raise SystemExit("Tickwise will not start: " + "; ".join(errors))
     db = Database(settings.database_path)
     if settings.hosted:
-        removed = db.purge_all_kalshi_credentials()
+        removed = db.purge_all_kalshi_credentials(keep_oauth=settings.oauth_trading_enabled)
         if removed:
             log.warning("hosted mode: removed %d stored Kalshi key(s); live bots were returned to paper", removed)
     else:
@@ -550,7 +550,7 @@ def main():
     per_tenant = settings.engine_isolation == "tenant"
     log.info("engine started (%s, %s); real-money trading %s", settings.mode,
              "one process per workspace" if per_tenant else f"{workers} worker{'' if workers == 1 else 's'}",
-             "ENABLED" if settings.live_trading_enabled and settings.keys_allowed else "disabled")
+             "ENABLED" if settings.live_active else "disabled")
     if per_tenant:
         log.info("at most %d workspace processes, plus a market-data feed", settings.engine_max_tenants)
         TenantParent(settings).run_forever()

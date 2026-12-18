@@ -19,7 +19,7 @@
 <div><b>3. Watch the results</b><br><span class="muted">Each bot's page shows its trades, win rate and running profit.</span></div></div>
 <a class="btn" href="/app/bots/new">Create your first bot</a>{% endif %}</div>
 <div class="grid">
-<div class="card"><h2>Kalshi</h2>
+<div class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Kalshi</h2>{% if live_possible %}<img src="/static/kalshi-logo.svg" alt="Kalshi" height="20">{% endif %}</div>
 {% if live_possible %}{% if creds and creds.verified_at %}<p>Key {{ creds.key_id_hint }} <span class="pill on">verified</span>{% if balance is not none %} · <b>${{ '%.2f'|format(balance) }}</b>{% endif %}</p>{% elif link %}<p>Kalshi account <span class="pill on">linked</span>{% if balance is not none %} · <b>${{ '%.2f'|format(balance) }}</b>{% endif %}</p>{% else %}<p class="muted">No account connected. Paper bots work without one.</p>{% endif %}
 <a class="btn" href="/app/kalshi">{{ 'Manage Kalshi' if (creds or link) else 'Connect Kalshi' }}</a>{% if (creds and creds.verified_at) or link %}
 <p style="margin:10px 0 0"><a href="/app/reconcile">Check results against Kalshi</a></p>{% endif %}

@@ -7,8 +7,8 @@ Tickwise checks it by reading your balance, then stores it encrypted. It is neve
 <label>Key ID</label><input name="key_id" autocomplete="off" required>
 <label>Private key (PEM)</label><textarea name="private_key" rows="8" autocomplete="off" spellcheck="false" required placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
 <p><button>Verify and save</button></p></form></div>{% endif %}
-{% if oauth_ready %}<div class="card"><h2>Link your Kalshi account</h2>
-<p>Sign in on kalshi.com and approve Tickwise. Tickwise never sees your password, cannot move money, and shares only your Kalshi user ID. You can unlink here or under Connected apps in your Kalshi settings.</p>
+{% if oauth_ready %}<div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Link your Kalshi account</h2><img src="/static/kalshi-logo.svg" alt="Kalshi" height="24"></div>
+<p><b>Registered Kalshi Technology Service Vendor (TSV) · Official OAuth 2.0.</b> Sign in directly on <code>kalshi.com</code> to approve Tickwise. We never see your password, never hold your funds, and you can revoke access anytime under Connected apps in your Kalshi settings.</p>
 {% if link %}<p>Linked since {{ link.linked_at|utc }} UTC.{% if link.last_error %} Last error: {{ link.last_error }}{% endif %}</p>
 <form method="post" action="/app/kalshi/unlink"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Unlink (switches live bots to paper)</button></form>
 {% elif not paid_ok %}<p class="muted">Live Kalshi account linking requires the Pro ($29/mo) or Team ($99/mo) plan. Paper trading stays free.</p><p><a class="btn" href="/app/billing?plan=pro">Upgrade to Pro</a></p>

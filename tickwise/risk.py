@@ -10,7 +10,7 @@ def entry_block(db, settings, tenant, bot, rule, cost, cash, now=None):
     if tenant.get("emergency_stop"):
         return "emergency stop is on"
     if bot["mode"] == "live":
-        if not settings.live_trading_enabled:
+        if not settings.live_active:
             return "real-money trading is switched off on this platform"
         if not bot.get("live_confirmed_at"):
             return "live mode has not been confirmed for this bot"
