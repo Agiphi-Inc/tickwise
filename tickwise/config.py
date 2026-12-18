@@ -71,6 +71,15 @@ class Settings:
     stripe_webhook_secret: str = ""
     stripe_price_pro: str = ""
     stripe_price_team: str = ""
+    # Hosted OAuth-only live trading (never raw RSA keys). Requires billing_terms_approved.
+    oauth_trading_enabled: bool = False
+    # Kalshi account linking (OAuth 2.0 + PKCE). All four come from Kalshi per
+    # environment (demo first). Empty means the feature is off.
+    kalshi_oauth_client_id: str = ""
+    kalshi_oauth_authorize_url: str = ""
+    kalshi_oauth_token_url: str = ""
+    kalshi_oauth_revoke_url: str = ""
+    kalshi_oauth_client_secret: str = ""
 
     @property
     def hosted(self) -> bool:
@@ -84,6 +93,24 @@ class Settings:
     def email_signin(self) -> bool:
         """Email sign-in links exist only on the hosted service, once an SMTP server is set."""
         return self.hosted and bool(self.smtp_host and self.smtp_from)
+
+    @property
+    def oauth_ready(self) -> bool:
+        """Account linking is offered on self-host, or on hosted when explicitly enabled."""
+        allowed = self.selfhost or (self.hosted and self.oauth_trading_enabled)
+        return allowed and all((self.kalshi_oauth_client_id, self.kalshi_oauth_authorize_url,
+                                self.kalshi_oauth_token_url, self.kalshi_oauth_revoke_url))
+
+    @property
+    def live_possible(self) -> bool:
+        """Whether this install can hold any live credential (self-host key/OAuth, or hosted OAuth)."""
+        return self.keys_allowed or (self.hosted and self.oauth_trading_enabled and self.oauth_ready)
+
+    @property
+    def live_active(self) -> bool:
+        """Whether live trading is switched on for this install."""
+        return (self.keys_allowed and self.live_trading_enabled) or (
+            self.hosted and self.oauth_trading_enabled and self.oauth_ready)
 
     @property
     def keys_allowed(self) -> bool:
@@ -130,6 +157,12 @@ def load_settings(environ=None) -> Settings:
         stripe_webhook_secret=merged.get("STRIPE_WEBHOOK_SECRET", ""),
         stripe_price_pro=merged.get("STRIPE_PRICE_PRO", ""),
         stripe_price_team=merged.get("STRIPE_PRICE_TEAM", ""),
+        oauth_trading_enabled=_flag(merged.get("TICKWISE_OAUTH_TRADING_ENABLED", "")),
+        kalshi_oauth_client_id=merged.get("KALSHI_OAUTH_CLIENT_ID", ""),
+        kalshi_oauth_authorize_url=merged.get("KALSHI_OAUTH_AUTHORIZE_URL", ""),
+        kalshi_oauth_token_url=merged.get("KALSHI_OAUTH_TOKEN_URL", ""),
+        kalshi_oauth_revoke_url=merged.get("KALSHI_OAUTH_REVOKE_URL", ""),
+        kalshi_oauth_client_secret=merged.get("KALSHI_OAUTH_CLIENT_SECRET", ""),
     )
 
 
@@ -164,6 +197,8 @@ def config_errors(settings: Settings) -> list:
     if settings.hosted and settings.live_trading_enabled:
         errors.append("TICKWISE_LIVE_TRADING_ENABLED=true is not allowed in hosted mode: the hosted service is "
                       "paper-only. Real-money trading needs a self-hosted Tickwise (docs/SELF_HOST.md).")
+    if settings.hosted and settings.oauth_trading_enabled and not settings.billing_terms_approved:
+        errors.append("TICKWISE_OAUTH_TRADING_ENABLED=true on hosted needs TICKWISE_BILLING_TERMS_APPROVED set")
     if settings.engine_isolation not in ("tenant", "shared"):
         errors.append(f"TICKWISE_ENGINE_ISOLATION must be tenant or shared (got {settings.engine_isolation!r})")
     if settings.billing_mode in ("test", "live") and settings.engine_isolation != "tenant":

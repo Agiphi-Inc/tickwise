@@ -34,9 +34,14 @@ a $1,000 paper balance. Let it run long enough to judge — hundreds of trades, 
 
 ## 4. Real money (only when you choose)
 
-1. In Kalshi: Account → API keys → create a key. On the dashboard: **Kalshi → Connect key**,
-   paste the key ID and private key. Tickwise reads your balance to verify it, then stores it
-   encrypted.
+1. Connect Kalshi in either of two ways:
+   - **API key:** In Kalshi: Account → API keys → create a key. On the dashboard: **Kalshi → Connect Kalshi**,
+     paste the key ID and private key. Tickwise reads your balance to verify it, then stores it
+     encrypted.
+   - **OAuth account linking (when configured):** Add `KALSHI_OAUTH_CLIENT_ID`,
+     `KALSHI_OAUTH_AUTHORIZE_URL`, `KALSHI_OAUTH_TOKEN_URL`, `KALSHI_OAUTH_REVOKE_URL` (and
+     `TICKWISE_PUBLIC_URL=http://localhost:8000` if needed) to `data/.env`, then click
+     **Link Kalshi** on `/app/kalshi` to sign in on Kalshi via PKCE.
 2. In `data/.env` set `TICKWISE_LIVE_TRADING_ENABLED=true` and restart:
    `docker compose -f docker-compose.selfhost.yml restart`.
 3. On the bot's page type `REAL MONEY` to switch it to live, then start it. Set the

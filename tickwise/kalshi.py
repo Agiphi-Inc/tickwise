@@ -177,6 +177,25 @@ class KeyedClient:
         return self.request("GET", "/portfolio/settlements", params={"ticker": ticker, "limit": 50}).get("settlements", [])
 
 
+class BearerClient(KeyedClient):
+    """The same calls, authorised by a linked account's OAuth access token instead of a signed key.
+    `session` is a kalshi_oauth.LinkedSession; it refreshes and persists tokens as needed."""
+
+    def __init__(self, api_base, session, http=None, limiter=None, limiter_key=None):
+        self.api_base = api_base.rstrip("/")
+        self._path_prefix = urlsplit(self.api_base).path
+        self.session = session
+        self.http = http or httpx.Client(timeout=10, headers={"User-Agent": USER_AGENT})
+        self.limiter = limiter
+        self.limiter_key = limiter_key
+
+    def __repr__(self):
+        return "BearerClient(<linked account hidden>)"
+
+    def _headers(self, method, path):
+        return {**self.session.headers(), "Content-Type": "application/json", "Accept": "application/json"}
+
+
 def best_quotes(orderbook: dict) -> dict:
     """Best bids and implied asks from an `orderbook_fp` payload (prices in dollars)."""
     def best(levels):

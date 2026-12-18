@@ -36,7 +36,7 @@ details>summary{cursor:pointer;font-weight:600}details.rule>summary{font-size:17
 </style>
 </head>
 <body>
-{% if hosted %}<div class="banner" style="background:var(--warn)">Paper trading only. This hosted Tickwise never holds a Kalshi key; real money needs a self-hosted copy.</div>
+{% if hosted and not live_possible %}<div class="banner" style="background:var(--warn)">Paper trading only. This hosted Tickwise never holds a Kalshi key; real money needs a self-hosted copy.</div>
 {% elif not live_enabled %}<div class="banner" style="background:var(--warn)">Paper trading only: real-money trading is off in this installation's settings.</div>{% endif %}
 <header><a href="/app" style="display:flex;align-items:center;gap:9px"><img src="/static/mark.svg" alt="" width="26" height="26">Tickwise <span class="muted" style="font:500 11px ui-monospace,Menlo,monospace;letter-spacing:.06em;text-transform:uppercase">by Agiphi</span></a>
 {% if csrf %}{% set here = request.url.path %}<span class="row topnav"><a href="/app" class="{{ 'here' if here == '/app' or here.startswith('/app/bots') }}">Bots</a><a href="/app/activity" class="{{ 'here' if here == '/app/activity' }}">Activity</a>{% if billing_on %}<a href="/app/billing" class="{{ 'here' if here == '/app/billing' }}">Billing</a>{% endif %}{% if hosted %}<a href="/docs">Docs</a>{% endif %}

@@ -2,6 +2,11 @@
 <h1>Your bots</h1>
 {% if loose_env %}<div class="msg" style="border-color:var(--bad)"><b>Your settings file can be read by other users on this machine.</b> It holds the key that decrypts your Kalshi key. Run <code>chmod 600 data/.env</code> on the machine that runs Tickwise.</div>{% endif %}
 {% if tenant.emergency_stop %}<div class="msg" style="border-color:var(--bad)"><b>Emergency stop is ON.</b> No bot opens a new position. Open positions run to settlement.</div>{% endif %}
+{% if live_possible and not has_live_bot %}<div class="card"><div class="steps" style="margin:0">
+<div><b>1. Test in paper mode</b> {{ '✓' if bots else '' }}<br><span class="muted">{% if bots %}Bot created.{% else %}<a href="/app/bots/new">Create your first bot</a> with simulated $1,000.{% endif %}</span></div>
+<div><b>2. Link Kalshi</b> {{ '✓' if (link or (creds and creds.verified_at)) else '' }}<br><span class="muted">{% if link or (creds and creds.verified_at) %}Account connected.{% else %}<a href="/app/kalshi">Connect via Kalshi OAuth</a> (Pro/Team).{% endif %}</span></div>
+<div><b>3. Switch a bot to live</b><br><span class="muted">Open any bot and confirm <code>REAL MONEY</code> to trade live.</span></div>
+</div></div>{% endif %}
 <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Bots</h2><a class="btn" href="/app/bots/new">New bot</a></div>
 {% if bots %}<table><tr><th>Bot</th><th>Series</th><th>Mode</th><th>State</th><th>24 h</th><th>Status</th></tr>
 {% for b in bots %}<tr><td><a href="/app/bots/{{ b.id }}">{{ b.name }}</a>{% if b.shadow_of %} <span class="muted">shadow</span>{% endif %}</td><td>{{ b.series_ticker }}</td>
@@ -15,18 +20,21 @@
 <a class="btn" href="/app/bots/new">Create your first bot</a>{% endif %}</div>
 <div class="grid">
 <div class="card"><h2>Kalshi</h2>
-{% if keys_allowed %}{% if creds and creds.verified_at %}<p>Key {{ creds.key_id_hint }} <span class="pill on">verified</span></p>{% else %}<p class="muted">No key connected. Paper bots work without one.</p>{% endif %}
-<a class="btn" href="/app/kalshi">{{ 'Replace key' if creds else 'Connect key' }}</a>{% if creds and creds.verified_at %}
+{% if live_possible %}{% if creds and creds.verified_at %}<p>Key {{ creds.key_id_hint }} <span class="pill on">verified</span>{% if balance is not none %} · <b>${{ '%.2f'|format(balance) }}</b>{% endif %}</p>{% elif link %}<p>Kalshi account <span class="pill on">linked</span>{% if balance is not none %} · <b>${{ '%.2f'|format(balance) }}</b>{% endif %}</p>{% else %}<p class="muted">No account connected. Paper bots work without one.</p>{% endif %}
+<a class="btn" href="/app/kalshi">{{ 'Manage Kalshi' if (creds or link) else 'Connect Kalshi' }}</a>{% if (creds and creds.verified_at) or link %}
 <p style="margin:10px 0 0"><a href="/app/reconcile">Check results against Kalshi</a></p>{% endif %}
 {% else %}<p class="muted">Paper only: this hosted service never stores a Kalshi key. For real money, <a href="/app/kalshi">self-host Tickwise</a>.</p>{% endif %}</div>
 <div class="card"><h2>Slack</h2>{% if slack and slack.channel_name and slack.webhook_url_sealed %}<p>Alerts go to {{ slack.channel_name }}.</p>{% elif email_account %}<p class="muted">This is an email account, so it has no Slack alerts or commands. To get them, <a href="/slack/install">add Tickwise to a Slack workspace</a> (that creates a separate account for the workspace).</p>{% else %}<p class="muted">No alert channel.{% if hosted %} Re-install from the home page.{% endif %}</p>{% endif %}
 {% if selfhost %}<a class="btn" href="/app/alerts">{{ 'Change' if slack and slack.webhook_url_sealed else 'Connect Slack alerts' }}</a>{% endif %}</div>
-{% if plan_name %}<div class="card"><h2>Plan</h2><p>{{ plan_name }} · {{ bots|length }} bots</p><a class="btn" href="/app/billing">Billing</a></div>{% endif %}
-<div class="card"><h2>Last 24 hours</h2><p>{% if keys_allowed %}Real money: <b class="{{ 'pos' if pnl_live > 0 else 'neg' if pnl_live < 0 else '' }}">{{ '%+.2f'|format(pnl_live) }} USD</b><br>{% endif %}
+{% if plan %}<div class="card"><h2>Plan</h2><p><b>{{ plan.name }}</b> · {{ plan.used }} of {{ plan.bots }} bots used</p>
+{% if plan.next %}<p class="muted">{% if plan.full %}You have used every bot on this plan. {% endif %}{{ plan.next.name }} allows {{ plan.next.bots }} bots and a year of trade history, for ${{ plan.next.price }} a month.{% if slack %} Team opens this workspace to everyone in your Slack.{% endif %}</p>
+<a class="btn" href="/app/billing?plan={{ plan.next.key }}">See {{ plan.next.name }}</a>{% else %}<a class="btn" href="/app/billing">Billing</a>{% endif %}</div>
+{% elif plan_name %}<div class="card"><h2>Plan</h2><p>{{ plan_name }} · {{ bots|length }} bots</p><a class="btn" href="/app/billing">Billing</a></div>{% endif %}
+<div class="card"><h2>Last 24 hours</h2><p>{% if live_possible %}Real money: <b class="{{ 'pos' if pnl_live > 0 else 'neg' if pnl_live < 0 else '' }}">{{ '%+.2f'|format(pnl_live) }} USD</b><br>{% endif %}
 Paper: <b class="{{ 'pos' if pnl_paper > 0 else 'neg' if pnl_paper < 0 else '' }}">{{ '%+.2f'|format(pnl_paper) }} USD</b></p></div>
 </div>
 <div class="grid">
-{% if keys_allowed %}<div class="card"><h2>Account-wide daily loss limit</h2><p class="muted">Real-money bots stop opening positions once realized P&amp;L over 24 h reaches minus this amount. 0 = off.</p>
+{% if live_possible %}<div class="card"><h2>Account-wide daily loss limit</h2><p class="muted">Real-money bots stop opening positions once realized P&amp;L over 24 h reaches minus this amount. 0 = off.</p>
 <form method="post" action="/app/account-limit" class="row"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="number" name="dollars" min="0" step="1" value="{{ '%g'|format(tenant.account_daily_loss_dollars) }}" style="width:120px"><button>Save</button></form></div>{% endif %}
 <div class="card"><h2>Emergency stop</h2><p class="muted">Blocks every new entry for every bot.{% if hosted and not email_account %} Same as <code>/tickwise stop</code>.{% endif %}</p>

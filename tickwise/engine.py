@@ -187,24 +187,36 @@ class EngineContext:
         """The broker for a bot, or (None, reason) when it must not trade."""
         if bot["mode"] == "paper":
             return PaperBroker(self.db, self.md, tenant["id"], bot), None
-        if not self.settings.keys_allowed:
+        if not self.settings.live_possible:
             return None, "real-money trading is only available in a self-hosted Tickwise"
-        if not self.settings.live_trading_enabled:
+        if not self.settings.live_active:
             return None, "real-money trading is switched off on this platform"
         if not bot.get("live_confirmed_at"):
             return None, "live mode not confirmed"
-        creds = self.db.kalshi_credentials(tenant["id"])
-        if not creds or not creds.get("verified_at"):
+        creds = self.db.kalshi_credentials(tenant["id"]) if self.settings.keys_allowed else None
+        link = self.db.oauth_link(tenant["id"]) if self.settings.oauth_ready else None
+        if (not creds or not creds.get("verified_at")) and not link:
             return None, "no verified Kalshi key"
-        # Keyed by the key's save time, so a replaced key is picked up on the next start.
-        cache_key = (tenant["id"], creds["verified_at"])
-        client = self._clients.get(cache_key)
-        if client is None:
-            for stale in [k for k in self._clients if k[0] == tenant["id"]]:
-                del self._clients[stale]
-            client = KeyedClient(self.settings.kalshi_api_base, self.box.open(creds["key_id_sealed"]),
-                                 self.box.open(creds["private_key_sealed"]), limiter=self.limiter, limiter_key=tenant["id"])
-            self._clients[cache_key] = client
+        if creds and creds.get("verified_at"):
+            # Keyed by the key's save time, so a replaced key is picked up on the next start.
+            cache_key = (tenant["id"], creds["verified_at"])
+            client = self._clients.get(cache_key)
+            if client is None:
+                for stale in [k for k in self._clients if k[0] == tenant["id"]]:
+                    del self._clients[stale]
+                client = KeyedClient(self.settings.kalshi_api_base, self.box.open(creds["key_id_sealed"]),
+                                     self.box.open(creds["private_key_sealed"]), limiter=self.limiter, limiter_key=tenant["id"])
+                self._clients[cache_key] = client
+        else:
+            cache_key = (tenant["id"], "oauth")
+            client = self._clients.get(cache_key)
+            if client is None:
+                import httpx
+                from .kalshi import BearerClient
+                from .kalshi_oauth import linked_session, make_oauth
+                session = linked_session(self.db, self.box, make_oauth(self.settings, httpx.Client(timeout=15)), tenant["id"])
+                client = BearerClient(self.settings.kalshi_api_base, session, limiter=self.limiter, limiter_key=tenant["id"])
+                self._clients[cache_key] = client
         return LiveBroker(self.db, self.md, tenant["id"], bot, client), None
 
     def forget_client(self, tenant_id):

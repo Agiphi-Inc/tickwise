@@ -57,12 +57,31 @@ class DemoOnTheSite(unittest.TestCase):
         self.db = self.app.state.db
         self.client = TestClient(self.app, base_url="https://tickwise.test")
 
-    def test_home_page_shows_the_live_panel_and_loads_its_script_from_the_site(self):
-        text = self.client.get("/").text
-        for item in ['id="demo"', "Live demo bot", "paper money", "not a recommendation", 'src="/static/demo.js']:
+    def test_live_bot_page_shows_the_panel_and_loads_its_script_from_the_site(self):
+        text = self.client.get("/demo").text
+        for item in ['id="demo"', "Live demo bot", "paper money", "not a recommendation", 'src="/static/demo.js',
+                     "nobody has tuned", "wins and losses alike"]:
             self.assertIn(item, text)
         self.assertNotIn("<script>", text)                                 # the content policy allows no inline script
         self.assertIn("javascript", self.client.get("/static/demo.js").headers["content-type"])
+
+    def test_home_page_shows_a_labelled_illustration_not_results(self):
+        text = self.client.get("/").text
+        for item in ['class="how"', "Illustration · made-up numbers", "It is not a record of results and not a recommendation",
+                     'href="/demo"', "wins and losses alike"]:
+            self.assertIn(item, text)
+        for item in ['id="demo"', "/static/demo.js", "Profit, USD", "<script>"]:
+            self.assertNotIn(item, text)                                   # no live figures and no script on the home page
+        self.assertIn("+0.30", text)                                       # the walk-through shows a win ...
+        self.assertIn("−0.72", text)                                       # ... and a loss
+
+    def test_the_illustration_is_plain_css_and_respects_reduced_motion(self):
+        css = self.client.get("/static/brand.css").text
+        self.assertIn("@media (prefers-reduced-motion: no-preference)", css)
+        motion = css[css.index('/* The walk-through plays'):]
+        self.assertIn("how-price", motion)
+        self.assertNotIn("opacity: 0; }", motion[motion.index("@keyframes how-l1"):])      # log lines are never fully hidden
+        self.assertNotIn("animation", css[css.index('/* "How a bot runs"'):css.index('/* The walk-through plays')])
 
     def test_feed_is_public_cached_and_about_the_demo_only(self):
         res = self.client.get("/demo.json")
@@ -79,12 +98,13 @@ class DemoOnTheSite(unittest.TestCase):
                                           (self.db.DEMO_TENANT,)).fetchone()[0], 0)
         self.assertEqual(self.client.get("/app", follow_redirects=False).status_code, 303)
 
-    def test_switched_off_falls_back_to_the_picture(self):
+    def test_switched_off_there_is_no_live_bot_page_or_link(self):
         from tickwise.web import create_app
         off = TestClient(create_app(settings(TICKWISE_DEMO="false")), base_url="https://tickwise.test")
         text = off.get("/").text
-        self.assertNotIn('id="demo"', text)
-        self.assertIn("/static/product.png", text)
+        self.assertIn('class="how"', text)                                 # the illustration needs no bot
+        self.assertNotIn('href="/demo"', text)
+        self.assertEqual(off.get("/demo").status_code, 404)
         self.assertEqual(off.get("/demo.json").status_code, 404)
 
 

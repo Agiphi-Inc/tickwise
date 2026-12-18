@@ -170,3 +170,52 @@ table.spec th { color: var(--muted); font-weight: 600; font-size: 13px; }
 @keyframes demo-draw { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes demo-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @keyframes demo-mark { from { background: color-mix(in srgb, var(--accent) 22%, transparent); } to { background: transparent; } }
+
+/* "How a bot runs": an illustration on the home page. Made-up numbers; the real bot is at /demo. */
+.how { margin: 32px 0 0; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 14px; box-shadow: 0 12px 40px rgba(15, 23, 42, .10); }
+.how-head { display: flex; justify-content: space-between; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
+.how-tag { font: 600 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line-2); border-radius: 999px; padding: 3px 9px; }
+.how-steps { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0; padding: 0; }
+.how-steps li { font: 600 12px var(--mono); color: var(--text); border-top: 3px solid var(--accent); padding-top: 6px; }
+.how-grid { display: grid; grid-template-columns: minmax(220px, 1fr) 1.7fr; gap: 14px; align-items: stretch; }
+.how-rule, .how-market { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.how small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.how-rule p { margin: 0 0 8px; color: var(--text); }
+.how-rule ul { margin: 0; padding-left: 18px; font-size: 14px; }
+.how-chart { width: 100%; height: auto; display: block; }
+.how-band { fill: var(--accent); opacity: .12; }
+.how-axis, .how-note { font: 500 10px var(--mono); fill: var(--muted); }
+.how-note { fill: var(--text); }
+.how-price { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-dasharray: 100; stroke-dashoffset: 0; }
+.how-ghost { fill: none; stroke: var(--line-2); stroke-width: 1.5; stroke-linejoin: round; stroke-dasharray: 3 4; }
+.how-mark { fill: var(--card); stroke: var(--accent); stroke-width: 2; }
+.how-log { list-style: none; margin: 14px 0 0; padding: 0; font-size: 14px; }
+.how-log li { display: grid; grid-template-columns: 52px 1fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.how-log time { font: 500 12px/1.8 var(--mono); color: var(--muted); }
+.how-log b { font-weight: 600; } .how .pos { color: var(--good); } .how .neg { color: var(--bad); }
+.how-foot { margin: 12px 0 0; }
+@media (max-width: 760px) { .how-grid { grid-template-columns: 1fr; } .how-steps { grid-template-columns: 1fr 1fr; } }
+
+/* The walk-through plays once every 24 seconds. Without motion, everything is simply shown. */
+@media (prefers-reduced-motion: no-preference) {
+  .how-steps li { animation-duration: 24s; animation-timing-function: linear; animation-iteration-count: infinite; animation-fill-mode: both; }
+  .how-steps .how-s1 { animation-name: how-s1; } .how-steps .how-s2 { animation-name: how-s2; }
+  .how-steps .how-s3 { animation-name: how-s3; } .how-steps .how-s4 { animation-name: how-s4; }
+  .how-price { animation: how-price 24s linear infinite both; }
+  .how-chart .how-mark, .how-chart .how-note { animation: how-mark 24s linear infinite both; }
+  .how-log li { animation-duration: 24s; animation-timing-function: linear; animation-iteration-count: infinite; animation-fill-mode: both; }
+  .how-log .how-l1 { animation-name: how-l1; } .how-log .how-l2 { animation-name: how-l2; } .how-log .how-l3 { animation-name: how-l3; }
+  .how-log .how-l4 { animation-name: how-l4; } .how-log .how-l5 { animation-name: how-l5; } .how-log .how-l6 { animation-name: how-l6; }
+}
+@keyframes how-s1 { 0%, 12% { border-top-color: var(--accent); color: var(--text); } 14%, 100% { border-top-color: var(--line-2); color: var(--muted); } }
+@keyframes how-s2 { 0%, 12% { border-top-color: var(--line-2); color: var(--muted); } 14%, 34% { border-top-color: var(--accent); color: var(--text); } 36%, 100% { border-top-color: var(--line-2); color: var(--muted); } }
+@keyframes how-s3 { 0%, 34% { border-top-color: var(--line-2); color: var(--muted); } 36%, 48% { border-top-color: var(--accent); color: var(--text); } 50%, 100% { border-top-color: var(--line-2); color: var(--muted); } }
+@keyframes how-s4 { 0%, 48% { border-top-color: var(--line-2); color: var(--muted); } 50%, 96% { border-top-color: var(--accent); color: var(--text); } 100% { border-top-color: var(--line-2); color: var(--muted); } }
+@keyframes how-price { 0%, 12% { stroke-dashoffset: 100; } 34% { stroke-dashoffset: 62; } 40% { stroke-dashoffset: 62; } 58%, 96% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 100; } }
+@keyframes how-mark { 0%, 38% { opacity: 0; } 41%, 96% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes how-l1 { 0%, 16% { opacity: .28; } 19%, 96% { opacity: 1; } 100% { opacity: .28; } }
+@keyframes how-l2 { 0%, 34% { opacity: .28; } 37%, 96% { opacity: 1; } 100% { opacity: .28; } }
+@keyframes how-l3 { 0%, 40% { opacity: .28; } 43%, 96% { opacity: 1; } 100% { opacity: .28; } }
+@keyframes how-l4 { 0%, 58% { opacity: .28; } 61%, 96% { opacity: 1; } 100% { opacity: .28; } }
+@keyframes how-l5 { 0%, 68% { opacity: .28; } 71%, 96% { opacity: 1; } 100% { opacity: .28; } }
+@keyframes how-l6 { 0%, 80% { opacity: .28; } 83%, 96% { opacity: 1; } 100% { opacity: .28; } }

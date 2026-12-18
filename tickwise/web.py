@@ -52,6 +52,18 @@ class HeadAsGet:
         await self.app({**scope, "method": "GET"}, receive, without_body)
 
 
+def asset_tag(static_dir) -> str:
+    """A short tag that changes whenever any stylesheet, script or image changes. Pages add it
+    to the address of each static file, so a browser never shows a new page with a stylesheet it
+    saved before the change. (The release number alone did not change between deploys.)"""
+    import hashlib
+    digest = hashlib.sha256()
+    for path in sorted(Path(static_dir).rglob("*")):
+        if path.is_file():
+            digest.update(path.name.encode()); digest.update(path.read_bytes())
+    return digest.hexdigest()[:12]
+
+
 def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     settings = settings or load_settings()
     errors = config_errors(settings)
@@ -59,7 +71,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         raise SystemExit("Tickwise will not start: " + "; ".join(errors))
     db = Database(settings.database_path)
     if settings.hosted:
-        db.purge_all_kalshi_credentials()
+        db.purge_all_kalshi_credentials(keep_oauth=settings.oauth_trading_enabled)
     else:
         db.ensure_local_tenant()
     box = SecretBox(settings.master_key)
@@ -83,6 +95,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     app.state.db, app.state.box, app.state.signer, app.state.settings = db, box, signer, settings
     static_dir = Path(__file__).parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+    assets = asset_tag(static_dir)
 
     # ---- helpers -------------------------------------------------------------------
     owner_mark = password_mark(settings.admin_password_hash) if settings.selfhost else None
@@ -102,6 +115,9 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         data = session(request)
         if not data:
             raise HTTPException(status_code=303, headers={"Location": "/"})
+        if "seat_ok" in hooks and not hooks["seat_ok"](data["t"], data["u"]):
+            # A teammate still signed in after the workspace moved to a one-person plan.
+            raise HTTPException(status_code=303, headers={"Location": "/one-person"})
         return data
 
     def actor(s):
@@ -125,20 +141,33 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         who = session(request)
         context.setdefault("account_label", (db.tenant(who["t"]) or {}).get("name", "") if who else "")
         context.update(request=request, csrf=signer.csrf_token(cookie) if cookie else "",
-                       live_enabled=settings.live_trading_enabled and settings.keys_allowed, version=__version__,
+                       live_enabled=settings.live_active, version=__version__,
+                       assets=assets,
                        hosted=settings.hosted, selfhost=settings.selfhost, keys_allowed=settings.keys_allowed,
+                       live_possible=settings.live_possible,
                        public_url=settings.public_url.rstrip("/"), slack_ready=bool(settings.slack_client_id),
                        email_ready=settings.email_signin,
                        billing_on=settings.hosted and settings.billing_mode in ("test", "live"))
         return templates.TemplateResponse(request, name, context)
 
+    def plan_usage(tenant_id):
+        """The workspace's plan and how much of it is used (hosted billing only), else None."""
+        return hooks["plan_usage"](tenant_id, len(db.bots(tenant_id))) if "plan_usage" in hooks else None
+
     def bot_room(tenant_id):
-        """None if another bot may be created; otherwise the reason (paid-plan limit, hosted billing only)."""
+        """None if another bot may be created; otherwise (reason, page to show it on). On the
+        free plan the reason is shown on the billing page, where the larger plans are."""
         limit = hooks["bot_limit"](tenant_id) if "bot_limit" in hooks else None
-        if limit is not None and len(db.bots(tenant_id)) >= limit:
-            return (f"Your plan allows {limit} bots. Delete one, or see Billing for a larger plan. "
-                    "Bots you already have keep running.")
-        return None
+        if limit is None or len(db.bots(tenant_id)) < limit:
+            return None
+        plan = plan_usage(tenant_id)
+        step = plan and plan["next"]
+        if step:
+            return (f"Your plan allows {limit} bots and you have used them all. {step['name']} allows "
+                    f"{step['bots']} for ${step['price']} a month; choose it below, or delete a bot to make room. "
+                    "Bots you already have keep running.", "/app/billing")
+        return (f"Your plan allows {limit} bots. Delete one, or see Billing for a larger plan. "
+                "Bots you already have keep running.", None)
 
     def history_since(tenant_id):
         """Start of the trade history the plan shows (hosted billing only); 0 means all of it."""
@@ -146,7 +175,8 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         return time.time() - days * DAY if days else 0
 
     def back(path, message=None):
-        return RedirectResponse(path + (("?" + urlencode({"msg": message})) if message else ""), status_code=303)
+        sep = "&" if "?" in path else "?"
+        return RedirectResponse(path + ((sep + urlencode({"msg": message})) if message else ""), status_code=303)
 
     @app.exception_handler(PermissionError)
     async def not_this_tenants(request: Request, exc: PermissionError):
@@ -238,21 +268,45 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         response.delete_cookie(SESSION_COOKIE)
         return response
 
+    BALANCE_CACHE = {}
+
+    def kalshi_balance(tenant_id):
+        """Cached live balance in dollars for /app, or None if unavailable."""
+        now = time.time()
+        cached = BALANCE_CACHE.get(tenant_id)
+        if cached and now - cached[0] < 60:
+            return cached[1]
+        client = keyed_client(tenant_id)
+        if client is None:
+            return None
+        from .kalshi_oauth import OAuthError
+        try:
+            bal = client.balance_dollars()
+        except (KalshiError, OAuthError, httpx.HTTPError):
+            return None
+        BALANCE_CACHE[tenant_id] = (now, bal)
+        return bal
+
     # ---- dashboard ------------------------------------------------------------------
     @app.get("/app", response_class=HTMLResponse)
     def overview(request: Request, msg: str = ""):
         s = require(request)
         tenant = db.tenant(s["t"])
         creds = db.kalshi_credentials(tenant["id"])
+        link = db.oauth_link(tenant["id"]) if settings.oauth_ready else None
         bots = db.bots(tenant["id"])
         since = time.time() - DAY
         for b in bots:
             b["pnl_24h"] = db.realized_pnl(tenant["id"], since, bot_id=b["id"])
             b["open"] = len(db.open_positions(tenant["id"], b["id"]))
-        return render(request, "overview.html", tenant=tenant, creds=creds, slack=db.slack_install(tenant["id"]),
+        has_live_bot = any(b["mode"] == "live" for b in bots)
+        balance = kalshi_balance(tenant["id"]) if (link or (creds and creds.get("verified_at"))) else None
+        return render(request, "overview.html", tenant=tenant, creds=creds, link=link, balance=balance,
+                      has_live_bot=has_live_bot, slack=db.slack_install(tenant["id"]),
                       loose_env=loose_env_file(settings) if settings.selfhost else None,
                       email_account=str(s["u"]).startswith("email:") and not tenant.get("slack_team_id"),
                       plan_name=hooks["plan_name"](tenant["id"]) if "plan_name" in hooks else None,
+                      plan=plan_usage(tenant["id"]),
                       bots=bots, msg=msg, pnl_live=db.realized_pnl(tenant["id"], since, mode="live"),
                       pnl_paper=db.realized_pnl(tenant["id"], since, mode="paper"))
 
@@ -273,12 +327,80 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     @app.get("/app/kalshi", response_class=HTMLResponse)
     def kalshi_form(request: Request, msg: str = ""):
         s = require(request)
-        if not settings.keys_allowed:
+        if not settings.live_possible:
             return render(request, "message.html", title="Real money is self-host only",
                           body="This hosted Tickwise is for paper trading and never stores a Kalshi key. To trade "
                                "real money, run Tickwise on your own machine with your own key (see docs/SELF_HOST.md "
                                "in the Tickwise repository). Your bots' rules can be copied across.")
-        return render(request, "kalshi.html", creds=db.kalshi_credentials(s["t"]), msg=msg)
+        paid_ok = hooks["live_allowed"](s["t"]) if "live_allowed" in hooks else True
+        return render(request, "kalshi.html", creds=db.kalshi_credentials(s["t"]) if settings.keys_allowed else None,
+                      msg=msg, oauth_ready=settings.oauth_ready,
+                      link=db.oauth_link(s["t"]) if settings.oauth_ready else None, paid_ok=paid_ok)
+
+    # ---- Kalshi account linking (OAuth 2.0 + PKCE; self-host or hosted when enabled) -----------
+    PKCE_COOKIE = "tw_kalshi_pkce"
+
+    def has_live_access(tenant_id):
+        return bool(settings.keys_allowed and (db.kalshi_credentials(tenant_id) or {}).get("verified_at")) or \
+            bool(settings.oauth_ready and db.oauth_link(tenant_id))
+
+    def live_plan_ok(tenant_id):
+        return hooks["live_allowed"](tenant_id) if (settings.hosted and "live_allowed" in hooks) else True
+
+    def oauth_client():
+        from .kalshi_oauth import make_oauth
+        return make_oauth(settings, http)
+
+    @app.get("/app/kalshi/link")
+    def kalshi_link(request: Request):
+        s = require(request)
+        if not settings.oauth_ready:
+            raise HTTPException(404, "Not found.")
+        if not live_plan_ok(s["t"]):
+            return back("/app/billing?plan=pro", "Live Kalshi trading requires the Pro or Team plan.")
+        url, verifier = oauth_client().start(signer.oauth_state())
+        response = RedirectResponse(url, status_code=303)
+        response.set_cookie(PKCE_COOKIE, verifier, max_age=600, httponly=True, samesite="lax", secure=secure_cookie)
+        return response
+
+    @app.get("/kalshi/oauth/callback")
+    def kalshi_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+        s = require(request)
+        if not settings.oauth_ready:
+            raise HTTPException(404, "Not found.")
+        verifier = request.cookies.get(PKCE_COOKIE, "")
+        if error or not code or not verifier or not signer.oauth_state_ok(state):
+            response = back("/app/kalshi", "Linking was cancelled or expired. Nothing was saved.")
+        else:
+            from .kalshi_oauth import OAuthError, store_tokens
+            try:
+                tokens = oauth_client().exchange(code, verifier)
+            except (OAuthError, httpx.HTTPError):
+                response = back("/app/kalshi", "Kalshi did not accept the link. Nothing was saved.")
+            else:
+                store_tokens(db, box, s["t"], tokens, actor(s))
+                response = back("/app/kalshi", "Kalshi account linked.")
+        response.delete_cookie(PKCE_COOKIE)
+        return response
+
+    @app.post("/app/kalshi/unlink")
+    def kalshi_unlink(request: Request, csrf: str = Form("")):
+        s = require(request)
+        if not settings.oauth_ready:
+            raise HTTPException(404, "Not found.")
+        check_csrf(request, csrf)
+        from .kalshi_oauth import linked_session
+        session_ = linked_session(db, box, oauth_client(), s["t"])
+        for bot in db.bots(s["t"]):
+            if bot["mode"] == "live":
+                db.set_bot_mode(s["t"], bot["id"], "paper", actor(s))
+        if session_:
+            try:
+                oauth_client().revoke(session_.tokens)
+            except httpx.HTTPError:
+                pass                              # the user can also unlink under Connected apps on kalshi.com
+        db.delete_oauth_link(s["t"], actor(s))
+        return back("/app", "Kalshi account unlinked. Live bots were switched to paper and stopped.")
 
     @app.post("/app/kalshi")
     def kalshi_save(request: Request, csrf: str = Form(""), key_id: str = Form(""), private_key: str = Form("")):
@@ -316,27 +438,36 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
     RECONCILE_DAYS = 30
 
     def keyed_client(tenant_id):
-        """A signed client for the owner's stored key, or None when no verified key is stored."""
+        """A client for the owner's stored key or linked Kalshi account, or None."""
         creds = db.kalshi_credentials(tenant_id)
-        if not creds or not creds.get("verified_at"):
-            return None
-        return KeyedClient(settings.kalshi_api_base, box.open(creds["key_id_sealed"]), box.open(creds["private_key_sealed"]))
+        if creds and creds.get("verified_at"):
+            return KeyedClient(settings.kalshi_api_base, box.open(creds["key_id_sealed"]), box.open(creds["private_key_sealed"]))
+        if settings.oauth_ready:
+            from .kalshi import BearerClient
+            from .kalshi_oauth import linked_session
+            session_ = linked_session(db, box, oauth_client(), tenant_id)
+            if session_:
+                return BearerClient(settings.kalshi_api_base, session_, http=http)
+        return None
 
     @app.get("/app/reconcile", response_class=HTMLResponse)
     def reconcile_page(request: Request):
-        """Self-hosted: the engine's real-money results beside Kalshi's settlements (read-only)."""
+        """The engine's real-money results beside Kalshi's settlements (read-only)."""
         s = require(request)
-        if not settings.keys_allowed:
+        if not settings.live_possible:
             raise HTTPException(404, "Not found.")
         since = time.time() - RECONCILE_DAYS * DAY
         client, report, problem = keyed_client(s["t"]), None, None
         if client is None:
-            problem = "Connect and verify a Kalshi key first."
+            problem = "Connect a Kalshi key or link your Kalshi account first." if settings.oauth_ready else "Connect and verify a Kalshi key first."
         else:
+            from .kalshi_oauth import OAuthError
             try:
                 report = reconcile.compare(db.live_closed_positions(s["t"], since), client.settlements_since(since))
             except KalshiError as exc:
                 problem = f"Kalshi refused the request ({exc.code}). Nothing was changed."
+            except OAuthError:
+                problem = "Your Kalshi link expired. Link your Kalshi account again."
             except httpx.HTTPError:
                 problem = "Kalshi could not be reached. Try again shortly."
         return render(request, "reconcile.html", report=report, problem=problem, days=RECONCILE_DAYS)
@@ -378,7 +509,10 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
 
     @app.get("/app/bots/new", response_class=HTMLResponse)
     def bot_new(request: Request, msg: str = ""):
-        require(request)
+        s = require(request)
+        full = bot_room(s["t"])
+        if full and full[1] and not msg:                 # say so before the form is filled in, not after
+            return back(full[1], full[0])
         chosen = presenting.starter(request.query_params.get("starter"))
         return render(request, "bot_form.html", bot=None, rule=presenting.starter_rule(chosen and chosen["key"]),
                       msg=msg, starters=presenting.STARTERS, chosen=chosen, hints=presenting.HINTS)
@@ -397,7 +531,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
             return back("/app/bots/new", f"Rule not saved: {exc}"[:300])
         full = bot_room(s["t"])
         if full:
-            return back("/app/bots/new", full)
+            return back(full[1] or "/app/bots/new", full[0])
         bot_id = db.create_bot(s["t"], name, series, rule, actor(s))
         return back(f"/app/bots/{bot_id}", "Bot created in paper mode. Start it when ready.")
 
@@ -416,10 +550,11 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         return render(request, "bot.html", bot=bot, rule=bot["rule"], msg=msg, hints=presenting.HINTS,
                       stats=presenting.stats(closed), line=presenting.profit_line(closed), other=other, versus=versus,
                       history_days=round((time.time() - shown_from) / DAY) if shown_from else None,
+                      plan=plan_usage(s["t"]),
                       positions=closed[:50], open=db.open_positions(s["t"], bot_id),
                       orders=db.orders(s["t"], bot_id, limit=30), pnl_24h=db.realized_pnl(s["t"], since, bot_id=bot_id),
                       pnl_all=db.realized_pnl(s["t"], 0, bot_id=bot_id), shadows=shadows,
-                      has_key=bool((db.kalshi_credentials(s["t"]) or {}).get("verified_at")))
+                      has_key=has_live_access(s["t"]))
 
     @app.post("/app/bots/{bot_id}/edit")
     async def bot_edit(request: Request, bot_id: str):
@@ -448,14 +583,16 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         s = require(request)
         check_csrf(request, csrf)
         if mode == "live":
-            if not settings.keys_allowed:
+            if not settings.live_possible:
                 return back(f"/app/bots/{bot_id}", "Real-money trading is only available in a self-hosted Tickwise.")
+            if not live_plan_ok(s["t"]):
+                return back("/app/billing?plan=pro", "Live Kalshi trading requires the Pro or Team plan.")
             if confirm.strip() != "REAL MONEY":
                 return back(f"/app/bots/{bot_id}", "Type REAL MONEY to confirm live trading.")
-            if not (db.kalshi_credentials(s["t"]) or {}).get("verified_at"):
+            if not has_live_access(s["t"]):
                 return back(f"/app/bots/{bot_id}", "Connect and verify a Kalshi key first.")
         db.set_bot_mode(s["t"], bot_id, mode, actor(s))
-        note = "" if settings.live_trading_enabled or mode == "paper" else (
+        note = "" if settings.live_active or mode == "paper" else (
             " Real-money trading is switched off in this installation's settings "
             "(TICKWISE_LIVE_TRADING_ENABLED), so it will not trade yet.")
         return back(f"/app/bots/{bot_id}", f"Bot switched to {mode} and stopped; start it again when ready.{note}")
@@ -469,7 +606,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
             raise HTTPException(404, "No such bot.")
         full = bot_room(s["t"])
         if full:
-            return back(f"/app/bots/{bot_id}", full)
+            return back(full[1] or f"/app/bots/{bot_id}", full[0])
         shadow_id = db.create_bot(s["t"], f"{bot['name']} (shadow)", bot["series_ticker"], bot["rule"],
                                   actor(s), shadow_of=bot_id)
         db.set_bot_enabled(s["t"], shadow_id, True, actor(s))

@@ -37,6 +37,13 @@ CREATE TABLE IF NOT EXISTS kalshi_credentials (
     verified_at REAL,
     last_error TEXT
 );
+CREATE TABLE IF NOT EXISTS kalshi_oauth_links (
+    tenant_id TEXT PRIMARY KEY REFERENCES tenants(id),
+    tokens_sealed TEXT NOT NULL,
+    linked_at REAL NOT NULL,
+    refreshed_at REAL NOT NULL,
+    last_error TEXT
+);
 CREATE TABLE IF NOT EXISTS bots (
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
@@ -304,14 +311,41 @@ class Database:
             conn.execute("DELETE FROM kalshi_credentials WHERE tenant_id = ?", (tenant_id,))
         self.audit(tenant_id, actor, "kalshi_key_deleted")
 
-    def purge_all_kalshi_credentials(self) -> int:
-        """Hosted mode: no Kalshi key may exist. Deletes every stored key and returns every
-        live bot to paper (stopped). Returns how many keys were removed."""
+    # ---- kalshi oauth link (self-host only; the sealed value is the whole token pair) ------
+    def save_oauth_link(self, tenant_id, tokens_sealed, refreshed_at, actor=None):
+        now = time.time()
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO kalshi_oauth_links (tenant_id, tokens_sealed, linked_at, refreshed_at, last_error) "
+                "VALUES (?, ?, ?, ?, NULL) ON CONFLICT(tenant_id) DO UPDATE SET tokens_sealed=excluded.tokens_sealed, "
+                "refreshed_at=excluded.refreshed_at, last_error=NULL", (tenant_id, tokens_sealed, now, refreshed_at))
+        if actor:
+            self.audit(tenant_id, actor, "kalshi_account_linked")
+
+    def oauth_link(self, tenant_id):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM kalshi_oauth_links WHERE tenant_id = ?", (tenant_id,)).fetchone()
+            return dict(row) if row else None
+
+    def set_oauth_error(self, tenant_id, text):
+        with self.connect() as conn:
+            conn.execute("UPDATE kalshi_oauth_links SET last_error = ? WHERE tenant_id = ?", (text, tenant_id))
+
+    def delete_oauth_link(self, tenant_id, actor):
+        with self.connect() as conn:
+            conn.execute("DELETE FROM kalshi_oauth_links WHERE tenant_id = ?", (tenant_id,))
+        self.audit(tenant_id, actor, "kalshi_account_unlinked")
+
+    def purge_all_kalshi_credentials(self, keep_oauth: bool = False) -> int:
+        """Hosted mode: no Kalshi key may exist. Deletes every stored key and, unless hosted OAuth
+        trading is enabled, deletes OAuth links and returns every live bot to paper (stopped)."""
         with self.connect() as conn:
             tenants = [r["tenant_id"] for r in conn.execute("SELECT tenant_id FROM kalshi_credentials")]
             conn.execute("DELETE FROM kalshi_credentials")
-            conn.execute("UPDATE bots SET mode = 'paper', live_confirmed_at = NULL, enabled = 0, updated_at = ? WHERE mode = 'live'",
-                         (time.time(),))
+            if not keep_oauth:
+                conn.execute("DELETE FROM kalshi_oauth_links")
+                conn.execute("UPDATE bots SET mode = 'paper', live_confirmed_at = NULL, enabled = 0, updated_at = ? WHERE mode = 'live'",
+                             (time.time(),))
         for tenant_id in tenants:
             self.audit(tenant_id, "system", "kalshi_key_deleted", "hosted mode keeps no Kalshi keys")
         return len(tenants)

@@ -1,12 +1,18 @@
 {% extends "base.html" %}{% block body %}
-<h1>Kalshi API key</h1>
-<div class="card"><p>Create an API key in your Kalshi account settings and paste the key ID and the private key here.
+<h1>{{ 'Kalshi' if not keys_allowed else 'Kalshi API key' }}</h1>
+{% if keys_allowed %}<div class="card"><p>Create an API key in your Kalshi account settings and paste the key ID and the private key here.
 Tickwise checks it by reading your balance, then stores it encrypted. It is never shown again, and you can delete it at any time.</p>
 <p class="muted">Use a key for this account only. Paper bots never use it.</p>
 <form method="post" action="/app/kalshi"><input type="hidden" name="csrf" value="{{ csrf }}">
 <label>Key ID</label><input name="key_id" autocomplete="off" required>
 <label>Private key (PEM)</label><textarea name="private_key" rows="8" autocomplete="off" spellcheck="false" required placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
-<p><button>Verify and save</button></p></form></div>
+<p><button>Verify and save</button></p></form></div>{% endif %}
+{% if oauth_ready %}<div class="card"><h2>Link your Kalshi account</h2>
+<p>Sign in on kalshi.com and approve Tickwise. Tickwise never sees your password, cannot move money, and shares only your Kalshi user ID. You can unlink here or under Connected apps in your Kalshi settings.</p>
+{% if link %}<p>Linked since {{ link.linked_at|utc }} UTC.{% if link.last_error %} Last error: {{ link.last_error }}{% endif %}</p>
+<form method="post" action="/app/kalshi/unlink"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Unlink (switches live bots to paper)</button></form>
+{% elif not paid_ok %}<p class="muted">Live Kalshi account linking requires the Pro ($29/mo) or Team ($99/mo) plan. Paper trading stays free.</p><p><a class="btn" href="/app/billing?plan=pro">Upgrade to Pro</a></p>
+{% else %}<p><a class="btn" href="/app/kalshi/link">Link Kalshi</a></p>{% endif %}</div>{% endif %}
 {% if creds %}<div class="card"><h2>Current key</h2><p>{{ creds.key_id_hint }}</p>
 <form method="post" action="/app/kalshi/delete"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Delete key (switches live bots to paper)</button></form></div>{% endif %}
 {% endblock %}
