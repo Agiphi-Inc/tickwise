@@ -17,6 +17,9 @@ STARTERS = [
      "about": "Waits five minutes, buys the favourite at 80 to 90 cents, and sells if it drops 20 cents.",
      "rule": {"side": "favourite", "min_price": 0.80, "max_price": 0.90, "start_shield_seconds": 300,
               "hold_seconds": 10, "stop_loss": 0.20}},
+    {"key": "polymarket_btc", "name": "Polymarket BTC 15m (paper)", "series": "POLY:btc-updown-15m",
+     "about": "Paper-tests a mid-band favourite rule against Polymarket's live public CLOB order book.",
+     "rule": {"side": "favourite", "min_price": 0.60, "max_price": 0.75}},
 ]
 
 HINTS = {

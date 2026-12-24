@@ -36,6 +36,7 @@ from .config import config_errors, load_settings
 from .crypto import SecretBox
 from .db import Database
 from .kalshi import KalshiError, KeyedClient, PublicClient
+from .polymarket import PolymarketPublicClient, is_polymarket
 from .feed import Feed, FeedStore, SharedMarketData
 from .marketdata import MarketData
 from .ratelimit import RateLimiter
@@ -109,8 +110,11 @@ class BotRunner:
         # 3. A new entry. A stopped bot is only here to see its open position through.
         if self.closing_only:
             return self.status("stopped: waiting for its open position to settle")
-        if not md.trading_active():
-            return self.status("waiting: Kalshi trading is paused (maintenance or outage)")
+        poly = is_polymarket(self.bot["series_ticker"])
+        active = md.trading_active(series_ticker=self.bot["series_ticker"]) if poly else md.trading_active()
+        if not active:
+            return self.status("waiting: Polymarket market data is unreachable" if poly
+                               else "waiting: Kalshi trading is paused (maintenance or outage)")
         if not market:
             return self.status("waiting for the next market to open (none is open in this series right now)")
         if self._already_entered(market["ticker"]):
@@ -187,6 +191,8 @@ class EngineContext:
         """The broker for a bot, or (None, reason) when it must not trade."""
         if bot["mode"] == "paper":
             return PaperBroker(self.db, self.md, tenant["id"], bot), None
+        if is_polymarket(bot.get("series_ticker")):
+            return None, "Polymarket bots are paper-only (read-only public order books)"
         if not self.settings.live_possible:
             return None, "real-money trading is only available in a self-hosted Tickwise"
         if not self.settings.live_active:
@@ -347,7 +353,11 @@ def build_context(settings, workers=1, feed_reader=False):
     if feed_reader:
         md = SharedMarketData(FeedStore(feed_path(settings)))
     else:
-        md = MarketData(PublicClient(settings.kalshi_api_base, limiter=limiter))
+        md = MarketData(
+            PublicClient(settings.kalshi_api_base, limiter=limiter),
+            polymarket_client=PolymarketPublicClient(
+                settings.polymarket_gamma_base, settings.polymarket_clob_base, limiter=limiter),
+        )
     return EngineContext(settings, db, box, md, limiter, alerts.Alerter(db, box))
 
 

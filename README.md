@@ -22,6 +22,10 @@ Related open-source research: [Agiphi Prediction Market Research](https://github
   time. No user code runs anywhere.
 - **Risk controls**: per-bot daily loss limit, account-wide daily loss limit, a lot-size cap,
   an emergency stop, and no entries while Kalshi trading is paused for maintenance.
+- **Multi-venue paper testing**: test any Kalshi binary series (e.g. `KXBTC15M`, `KXHIGHNY`)
+  or read-only [Polymarket](https://polymarket.com) public CLOB order book prefixed with `POLY:`
+  (e.g. `POLY:btc-updown-15m`) with venue-accurate fee math and settlement detection. Live order
+  execution is supported for Kalshi only.
 - **Kalshi-friendly**: shared market data, rate limits respected, post-only orders by default.
 - **Alerts** to a Slack channel through an incoming webhook.
 

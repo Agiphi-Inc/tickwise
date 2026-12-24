@@ -13,6 +13,8 @@ import json
 import sqlite3
 import time
 
+from .polymarket import is_polymarket
+
 QUOTE_MAX_AGE = 5.0        # seconds; older quotes count as "no price"
 MARKET_MAX_AGE = 120.0     # a series' current market is rediscovered every 30 s by the feed
 STATUS_MAX_AGE = 90.0      # exchange status is re-read every 30 s by the feed
@@ -74,6 +76,9 @@ class Feed:
         series, tickers = self.db.watched_markets()
         active = self._try(self.md.trading_active)
         self.store.put("status", "exchange", {"active": bool(active), "ok_at": getattr(self.md, "status_ok_at", None)}, now)
+        if any(is_polymarket(name) for name in series):
+            poly_active = self._try(lambda: self.md.trading_active(series_ticker="POLY:status"))
+            self.store.put("status", "polymarket", {"active": bool(poly_active)}, now)
         for name in sorted(series):
             market = self._try(lambda: self.md.current_market(name))
             self.store.put("market", name, market, now)
@@ -117,10 +122,13 @@ class SharedMarketData:
 
     def fee_type(self, series_ticker):
         row = self.store.get("fee", series_ticker)
-        return row[1] if row and row[1] else UNKNOWN_FEE
+        if row and row[1]:
+            return row[1]
+        return "polymarket_005" if is_polymarket(series_ticker) else UNKNOWN_FEE
 
-    def trading_active(self) -> bool:
-        status = self._fresh("status", "exchange", STATUS_MAX_AGE)
+    def trading_active(self, series_ticker=None) -> bool:
+        key = "polymarket" if is_polymarket(series_ticker) else "exchange"
+        status = self._fresh("status", key, STATUS_MAX_AGE)
         return bool(status and status.get("active"))
 
     @property

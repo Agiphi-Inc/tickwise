@@ -34,7 +34,8 @@
 <label>Name</label><input name="name" value="{{ bot.name }}" maxlength="60">{% include "_rule_fields.html" %}<p><button>Save rule</button></p></form></details></div>
 <div class="card"><h2>Mode</h2>
 {% if bot.mode == 'paper' %}
-{% if not live_possible %}<p class="muted">Paper only here. To trade this rule with real money, self-host Tickwise and copy the rule across.</p>
+{% if is_poly %}<p class="muted">Paper only. Polymarket bots read live public CLOB order books with no wallet or live order placement.</p>
+{% elif not live_possible %}<p class="muted">Paper only here. To trade this rule with real money, self-host Tickwise and copy the rule across.</p>
 {% elif has_key %}<form method="post" action="/app/bots/{{ bot.id }}/mode"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="mode" value="live">
 <label>Type REAL MONEY to trade this bot with your Kalshi account</label><input name="confirm" autocomplete="off"><p><button class="danger">Switch to live</button></p></form>
 {% else %}<p class="muted">Connect a Kalshi key to enable live mode.</p>{% endif %}

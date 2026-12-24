@@ -1,2 +1,2 @@
-"""Tickwise: run and test automated trading strategies on Kalshi, one tenant per team."""
-__version__ = "0.2.0"
+"""Tickwise: run and test automated trading rules on Kalshi and Polymarket (paper)."""
+__version__ = "0.3.0"

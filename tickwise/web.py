@@ -26,6 +26,7 @@ from .crypto import SecretBox, mask
 from .db import Database
 from .health import snapshot
 from .kalshi import KalshiError, KeyedClient, load_private_key
+from .polymarket import is_polymarket, normalize_ticker, valid_ticker
 from . import presenting, reconcile
 from .rules import PriceBandRule, parse_rule
 
@@ -528,9 +529,10 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         s = require(request)
         form = dict(await request.form())
         check_csrf(request, form.get("csrf"))
-        name, series = str(form.get("name", "")).strip()[:60], str(form.get("series_ticker", "")).strip().upper()[:40]
-        if not name or not series.replace("-", "").replace("_", "").isalnum():
-            return back("/app/bots/new", "Enter a name and a Kalshi series ticker (for example KXETH15M).")
+        name = str(form.get("name", "")).strip()[:60]
+        series = normalize_ticker(form.get("series_ticker", ""))[:101]
+        if not name or not valid_ticker(series):
+            return back("/app/bots/new", "Enter a name and a Kalshi series ticker (e.g. KXETH15M) or Polymarket slug (e.g. POLY:btc-updown-15m).")
         try:
             rule = rule_from_form(form)
         except (ValidationError, ValueError) as exc:
@@ -560,7 +562,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
                       positions=closed[:50], open=db.open_positions(s["t"], bot_id),
                       orders=db.orders(s["t"], bot_id, limit=30), pnl_24h=db.realized_pnl(s["t"], since, bot_id=bot_id),
                       pnl_all=db.realized_pnl(s["t"], 0, bot_id=bot_id), shadows=shadows,
-                      has_key=has_live_access(s["t"]))
+                      has_key=has_live_access(s["t"]), is_poly=is_polymarket(bot["series_ticker"]))
 
     @app.post("/app/bots/{bot_id}/edit")
     async def bot_edit(request: Request, bot_id: str):
@@ -589,6 +591,9 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         s = require(request)
         check_csrf(request, csrf)
         if mode == "live":
+            bot = db.bot(s["t"], bot_id)
+            if bot and is_polymarket(bot["series_ticker"]):
+                return back(f"/app/bots/{bot_id}", "Polymarket bots are paper-only (read-only public order books). Live trading is for Kalshi.")
             if not settings.live_possible:
                 return back(f"/app/bots/{bot_id}", "Real-money trading is only available in a self-hosted Tickwise.")
             if not live_plan_ok(s["t"]):

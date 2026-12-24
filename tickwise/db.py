@@ -12,6 +12,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .polymarket import normalize_ticker
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tenants (
     id TEXT PRIMARY KEY,
@@ -362,7 +364,7 @@ class Database:
             conn.execute(
                 "INSERT INTO bots (id, tenant_id, name, series_ticker, rule_json, mode, enabled, shadow_of, "
                 "paper_balance_dollars, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'paper', 0, ?, ?, ?, ?)",
-                (bot_id, tenant_id, name, series_ticker.upper(), json.dumps(rule, sort_keys=True), shadow_of,
+                (bot_id, tenant_id, name, normalize_ticker(series_ticker), json.dumps(rule, sort_keys=True), shadow_of,
                  float(paper_balance), now, now))
         self.audit(tenant_id, actor, "bot_created", f"{bot_id} {series_ticker}")
         return bot_id
@@ -406,7 +408,7 @@ class Database:
         with self.connect() as conn:
             cur = conn.execute(
                 "UPDATE bots SET name = ?, series_ticker = ?, rule_json = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
-                (name, series_ticker.upper(), json.dumps(rule, sort_keys=True), time.time(), bot_id, tenant_id))
+                (name, normalize_ticker(series_ticker), json.dumps(rule, sort_keys=True), time.time(), bot_id, tenant_id))
             if cur.rowcount != 1:
                 raise PermissionError("no such bot for this tenant")
         self.audit(tenant_id, actor, "bot_rule_updated", bot_id)

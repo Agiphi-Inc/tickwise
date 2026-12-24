@@ -81,6 +81,8 @@ class Settings:
     kalshi_oauth_revoke_url: str = ""
     kalshi_oauth_client_secret: str = ""
     notify_email: str = ""          # hosted operator alerts (signups, OAuth, billing, /support)
+    polymarket_gamma_base: str = "https://gamma-api.polymarket.com"
+    polymarket_clob_base: str = "https://clob.polymarket.com"
 
     @property
     def hosted(self) -> bool:
@@ -165,6 +167,8 @@ def load_settings(environ=None) -> Settings:
         kalshi_oauth_revoke_url=merged.get("KALSHI_OAUTH_REVOKE_URL", ""),
         kalshi_oauth_client_secret=merged.get("KALSHI_OAUTH_CLIENT_SECRET", ""),
         notify_email=str(merged.get("TICKWISE_NOTIFY_EMAIL") if "TICKWISE_NOTIFY_EMAIL" in merged else ("contact@agiphi.com" if mode == "hosted" else "")).strip(),
+        polymarket_gamma_base=str(merged.get("POLYMARKET_GAMMA_BASE") or "https://gamma-api.polymarket.com").rstrip("/"),
+        polymarket_clob_base=str(merged.get("POLYMARKET_CLOB_BASE") or "https://clob.polymarket.com").rstrip("/"),
     )
 
 
