@@ -379,6 +379,12 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
                 response = back("/app/kalshi", "Kalshi did not accept the link. Nothing was saved.")
             else:
                 store_tokens(db, box, s["t"], tokens, actor(s))
+                if "notify_operator" in hooks:
+                    t = db.tenant(s["t"])
+                    hooks["notify_operator"](
+                        f"[Tickwise] Kalshi OAuth linked: {(t or {}).get('name') or s['t']}",
+                        [f"Tenant: {(t or {}).get('name') or s['t']} ({s['t']})", f"Actor: {actor(s)}"],
+                    )
                 response = back("/app/kalshi", "Kalshi account linked.")
         response.delete_cookie(PKCE_COOKIE)
         return response

@@ -44,5 +44,5 @@ details>summary{cursor:pointer;font-weight:600}details.rule>summary{font-size:17
 <form class="inline" method="post" action="/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Sign out</button></form></span>{% endif %}
 </header>
 <main>{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}{% block body %}{% endblock %}</main>
-<footer class="muted" style="max-width:980px;margin:0 auto;padding:0 16px 28px;font-size:12px">Tickwise by Agiphi, Inc. is an independent service, not affiliated with or endorsed by Kalshi.</footer>
+<footer class="muted" style="max-width:980px;margin:0 auto;padding:0 16px 28px;font-size:12px">Tickwise by Agiphi, Inc.{% if not hosted %} · Open source (<a href="https://github.com/Agiphi-Inc/tickwise" target="_blank" rel="noopener">AGPL-3.0</a>){% endif %} · Independent software, not affiliated with or endorsed by Kalshi.</footer>
 </body></html>

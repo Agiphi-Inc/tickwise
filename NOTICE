@@ -9,11 +9,18 @@ This program is distributed in the hope that it will be useful, but WITHOUT ANY 
 without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 See the GNU Affero General Public License for more details.
 
-Commercial licence: Agiphi, Inc. also licenses Tickwise on commercial terms to organisations
-that cannot meet the AGPL's conditions. Contact contact@agiphi.com.
+Commercial licence: Agiphi, Inc. also licenses Tickwise on commercial terms to organisations,
+prop desks, and commercial services that cannot meet the AGPL's Section 13 network copyleft
+obligations. Contact contact@agiphi.com.
 
-"Tickwise" and "Agiphi" and their logos are trademarks of Agiphi, Inc. The licence covers the
-code, not the names or logos: a modified copy offered to others must not be presented as the
-official Tickwise or Agiphi service.
+Attribution notice (AGPL-3.0 Section 7(b)): All copies and modified versions must preserve
+the copyright notices, this NOTICE file, and the "Tickwise by Agiphi, Inc." attribution
+notice in the user interface and documentation.
+
+Trademarks (AGPL-3.0 Section 7(e)): "Tickwise" and "Agiphi" and their logos are exclusive
+trademarks of Agiphi, Inc. The AGPL-3.0 licence grants rights to the source code only, never
+to the Tickwise or Agiphi names or logos. Modified copies or third-party hosted services must
+not use the Tickwise or Agiphi names or logos in any way that suggests official affiliation
+or endorsement without written permission or a commercial licence from Agiphi, Inc.
 
 "Kalshi" is a trademark of its owner. Tickwise is not affiliated with or endorsed by Kalshi.

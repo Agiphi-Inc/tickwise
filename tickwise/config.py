@@ -80,6 +80,7 @@ class Settings:
     kalshi_oauth_token_url: str = ""
     kalshi_oauth_revoke_url: str = ""
     kalshi_oauth_client_secret: str = ""
+    notify_email: str = ""          # hosted operator alerts (signups, OAuth, billing, /support)
 
     @property
     def hosted(self) -> bool:
@@ -163,6 +164,7 @@ def load_settings(environ=None) -> Settings:
         kalshi_oauth_token_url=merged.get("KALSHI_OAUTH_TOKEN_URL", ""),
         kalshi_oauth_revoke_url=merged.get("KALSHI_OAUTH_REVOKE_URL", ""),
         kalshi_oauth_client_secret=merged.get("KALSHI_OAUTH_CLIENT_SECRET", ""),
+        notify_email=str(merged.get("TICKWISE_NOTIFY_EMAIL") if "TICKWISE_NOTIFY_EMAIL" in merged else ("contact@agiphi.com" if mode == "hosted" else "")).strip(),
     )
 
 

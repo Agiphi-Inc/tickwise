@@ -6,7 +6,13 @@ paper mode against Kalshi's real order book, with a paper **shadow** running bes
 any real money is involved.
 
 This is the open-source edition of Tickwise by Agiphi, Inc., licensed under the
-[GNU AGPL v3](LICENSE). Want 1-click Kalshi OAuth without Docker or API keys? Use the hosted service at https://tickwise.agiphi.com (paper trade free, or link Kalshi on Pro/Team); its website, Slack app and email sign-in are not part of this repository.
+[GNU AGPL v3](LICENSE) — free forever when you run it yourself. Want to test a rule on paper
+without Docker, or prefer managed Kalshi OAuth 2.0 hosting once your rule proves itself? Start
+free at https://tickwise.agiphi.com (optional hosting plans live inside the app and Slack only
+when needed). Prefer to self-host without configuring Docker yourself? We also offer a one-time
+setup fee via https://tickwise.agiphi.com/support or `contact@agiphi.com`.
+
+Related open-source research: [Agiphi Prediction Market Research](https://github.com/Agiphi-Inc/prediction-market-research).
 
 ## What a bot can do
 
