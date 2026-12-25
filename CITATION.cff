@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 title: "Tickwise: Deterministic Execution and Pessimistic Paper Simulation for Regulated Prediction Markets"
-message: "If you use Tickwise or its pessimistic fill simulator in empirical research or benchmarks, please cite it as below."
+message: "If you use Tickwise or its pessimistic fill simulator in empirical research or benchmarks, please cite both the software and Agiphi Research Working Paper 2026-01 below."
 type: software
 authors:
   - family-names: Agi
@@ -22,3 +22,27 @@ keywords:
   - pessimistic-fill-simulation
   - algorithmic-trading
   - pre-trade-risk-controls
+preferred-citation:
+  type: report
+  title: "Calibration, Quadratic Fee Drag, and Pessimistic Fill Bounds on Short-Dated Binary Event Contracts: Empirical Evidence from Kalshi and Polymarket"
+  authors:
+    - family-names: Agi
+      given-names: "Precious O."
+      affiliation: "Agiphi, Inc."
+      orcid: "https://orcid.org/0009-0008-5223-3769"
+  year: 2026
+  month: 12
+  institution:
+    name: "Agiphi Research (Agiphi, Inc.)"
+  doi: "10.5281/zenodo.25629058"
+  url: "https://zenodo.org/records/25629058"
+  identifiers:
+    - type: doi
+      value: "10.5281/zenodo.25629058"
+      description: "Zenodo permanent DOI"
+    - type: url
+      value: "https://osf.io/preprints/socarxiv/eg3r6_v1"
+      description: "SocArXiv preprint (OSF)"
+    - type: url
+      value: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7866038"
+      description: "SSRN Working Paper (Abstract ID 7866038)"
