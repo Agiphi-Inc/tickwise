@@ -46,3 +46,6 @@ preferred-citation:
     - type: url
       value: "https://papers.ssrn.com/sol3/papers.cfm?abstract_id=7866038"
       description: "SSRN Working Paper (Abstract ID 7866038)"
+    - type: url
+      value: "https://www.researchgate.net/publication/419843771_Calibration_Quadratic_Fee_Drag_and_Pessimistic_Fill_Bounds_on_Short-Dated_Binary_Event_Contracts_Empirical_Evidence_from_Kalshi_and_Polymarket"
+      description: "ResearchGate publication"
