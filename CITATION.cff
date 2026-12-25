@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+title: "Tickwise: Deterministic Execution and Pessimistic Paper Simulation for Regulated Prediction Markets"
+message: "If you use Tickwise or its pessimistic fill simulator in empirical research or benchmarks, please cite it as below."
+type: software
+authors:
+  - family-names: Agi
+    given-names: "Precious O."
+    affiliation: "Agiphi, Inc."
+    email: "contact@agiphi.com"
+repository-code: "https://github.com/Agiphi-Inc/tickwise"
+url: "https://tickwise.agiphi.com"
+version: "0.3.0"
+date-released: "2026-12-24"
+license: AGPL-3.0-only
+keywords:
+  - prediction-markets
+  - market-microstructure
+  - kalshi
+  - polymarket
+  - clob
+  - pessimistic-fill-simulation
+  - algorithmic-trading
+  - pre-trade-risk-controls
