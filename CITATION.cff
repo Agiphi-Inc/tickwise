@@ -6,6 +6,7 @@ authors:
   - family-names: Agi
     given-names: "Precious O."
     affiliation: "Agiphi, Inc."
+    orcid: "https://orcid.org/0009-0008-5223-3769"
     email: "contact@agiphi.com"
 repository-code: "https://github.com/Agiphi-Inc/tickwise"
 url: "https://tickwise.agiphi.com"
