@@ -103,8 +103,8 @@ class PolymarketIntegrationTests(unittest.TestCase):
     def setUp(self):
         self.now = 1_800_000_000.0
         self.routes = {
-            ("gamma-api.polymarket.com", "/series", (("slug", "btc-updown-15m"),)): [
-                {"id": "series-btc-15m", "slug": "btc-updown-15m"}
+            ("gamma-api.polymarket.com", "/series", (("slug", "btc-up-or-down-15m"),)): [
+                {"id": "series-btc-15m", "slug": "btc-up-or-down-15m"}
             ],
             (
                 "gamma-api.polymarket.com",

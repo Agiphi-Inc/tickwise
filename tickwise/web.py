@@ -191,7 +191,17 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://platform.slack-edge.com"
+        private_path = request.url.path.startswith(("/app", "/admin", "/login", "/signin", "/slack"))
+        if settings.hosted and not private_path:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; "
+                "script-src 'self' https://www.googletagmanager.com; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' https://platform.slack-edge.com https://www.google-analytics.com https://www.googletagmanager.com; "
+                "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com"
+            )
+        else:
+            response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https://platform.slack-edge.com"
         if secure_cookie:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         return response
@@ -532,7 +542,7 @@ def create_app(settings=None, http=None, mailer=None) -> FastAPI:
         name = str(form.get("name", "")).strip()[:60]
         series = normalize_ticker(form.get("series_ticker", ""))[:101]
         if not name or not valid_ticker(series):
-            return back("/app/bots/new", "Enter a name and a Kalshi series ticker (e.g. KXETH15M) or Polymarket slug (e.g. POLY:btc-updown-15m).")
+            return back("/app/bots/new", "Enter a name and a Kalshi series ticker (e.g. KXETH15M) or Polymarket slug (e.g. POLY:btc-up-or-down-15m).")
         try:
             rule = rule_from_form(form)
         except (ValidationError, ValueError) as exc:

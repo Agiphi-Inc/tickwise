@@ -6,7 +6,7 @@
 <a href="/app/bots/new" class="{{ 'on' if not chosen }}"><b>Blank</b><span>The neutral defaults. Set every field yourself.</span></a></div></div>
 <div class="card"><form method="post" action="/app/bots/new"><input type="hidden" name="csrf" value="{{ csrf }}">
 <div class="grid"><div><label>Name</label><input name="name" maxlength="60" required value="{{ chosen.name if chosen else '' }}"></div>
-<div><label>Series ticker or Polymarket slug</label><input name="series_ticker" placeholder="KXETH15M" required value="{{ chosen.series if chosen else '' }}"><small class="hint">Any Kalshi binary series (<code>KXBTC15M</code>, <code>KXHIGHNY</code>) or read-only Polymarket series/event/market slug prefixed with <code>POLY:</code> (paper mode, e.g. <code>POLY:btc-updown-15m</code>).</small></div></div>
+<div><label>Series ticker or Polymarket slug</label><input name="series_ticker" placeholder="KXETH15M" required value="{{ chosen.series if chosen else '' }}"><small class="hint">Any Kalshi binary series (<code>KXBTC15M</code>, <code>KXHIGHNY</code>) or read-only Polymarket series/event/market slug prefixed with <code>POLY:</code> (paper mode, e.g. <code>POLY:btc-up-or-down-15m</code>).</small></div></div>
 <h2 style="margin-top:16px">Rule: buy inside a price band</h2>
 <p class="muted">In each market of the series, when the chosen side's ask is inside the band (and has stayed there long enough), buy once. These defaults are neutral starting points, not advice.</p>
 {% include "_rule_fields.html" %}

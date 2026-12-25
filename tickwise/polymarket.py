@@ -3,7 +3,7 @@
 No wallets, no private keys, no order submission. Used strictly for market discovery,
 live order-book quotes, fee-category lookup, and settlement detection in paper mode.
 
-Series and market identifiers are prefixed with `POLY:` (e.g. `POLY:btc-updown-15m`),
+Series and market identifiers are prefixed with `POLY:` (e.g. `POLY:btc-up-or-down-15m`),
 allowing Kalshi and Polymarket bots to share one engine, feed cache, and ledger without
 schema changes.
 """
@@ -31,7 +31,7 @@ def is_polymarket(identifier) -> bool:
 
 
 def normalize_ticker(raw: str) -> str:
-    """Normalize a Kalshi ticker (`KXBTC15M`) or Polymarket slug (`POLY:btc-updown-15m`)."""
+    """Normalize a Kalshi ticker (`KXBTC15M`) or Polymarket slug (`POLY:btc-up-or-down-15m`)."""
     text = str(raw or "").strip()
     if text.upper().startswith(POLY_PREFIX):
         slug = text[len(POLY_PREFIX):].strip().lower()
@@ -209,9 +209,15 @@ class PolymarketPublicClient:
         if not slug:
             return []
 
-        # 1. Recurring series (e.g. btc-updown-15m): look up series -> active events -> markets.
+        # 1. Recurring series (e.g. btc-up-or-down-15m): look up series -> active events -> markets.
+        series_slug = {
+            "btc-updown-15m": "btc-up-or-down-15m",
+            "btc-updown-5m": "btc-up-or-down-5m",
+            "btc-updown-hourly": "btc-up-or-down-hourly",
+            "btc-updown-daily": "btc-up-or-down-daily",
+        }.get(slug, slug)
         try:
-            series_rows = self._get(self.gamma_base, "/series", {"slug": slug})
+            series_rows = self._get(self.gamma_base, "/series", {"slug": series_slug})
         except PolymarketError:
             series_rows = []
         if isinstance(series_rows, dict):
